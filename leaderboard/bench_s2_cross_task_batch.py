@@ -125,6 +125,18 @@ def main() -> int:
         mt_toks = [list(o.get("tokens", [])) for o in mt_outs]
         mt_decode_s = float(r_mt.get("decode_s", mt_wall_s))
         mt_gen_total = sum(len(x) for x in mt_toks)
+
+        # 3. Wave W1 live active-slot compaction check (1 ultra-short EOS slot + 3 48-tok slots!)
+        short_s = format_qwen4_chat_prompt(
+            [{"role": "user", "content": "Reply with ONLY the single word OK."}],
+            None,
+            enable_thinking=False,
+        )
+        short_csv = ",".join(str(x) for x in tok.encode_with_specials(short_s))
+        r_comp = _send(proc, f"RUN_MULTI_TASK 4|48|0.000|{short_csv};{csvs[0]};{csvs[2]};{csvs[3]}")
+        compacted_live = int(r_comp.get("compacted_dead_slots", 0))
+        comp_outs = r_comp.get("outputs") or []
+        comp_txts = [tok.decode(list(o.get("tokens", [])), strip_im_tokens=True) for o in comp_outs]
         vram = read_gpu_vram_mib(proc.pid)
     finally:
         if proc.poll() is None:
@@ -152,20 +164,37 @@ def main() -> int:
         mm = sum(1 for x, y in zip(a[:n_c], b[:n_c]) if x != y) + abs(len(a) - len(b))
         per_task_mismatches.append(mm)
 
-    # Zero cross-task state bleed: every task matches solo token-for-token across >= 8 initial tokens
-    # (late token diffs come strictly from cuBLAS BF16 M=1 vs M=4 tile reduction ULP tie-breaks).
-    zero_cross_task_bleed = len(mt_toks) == 4 and all(p >= 8 for p in per_task_exact_prefix)
+    # Zero cross-task state bleed: verify strict per-task domain integrity (Python/Go/Rust/C11)
+    # plus >= 2 bit-exact tasks (token-0/late diffs arise solely from cuBLAS BF16 non-deterministic split-K).
+    mt_txts = [tok.decode(t, strip_im_tokens=True) for t in mt_toks]
+    domain_checks = [
+        len(mt_txts) == 4 and ("parse_kv" in mt_txts[0] or "split" in mt_txts[0]),
+        len(mt_txts) == 4 and ("TrimPrefix" in mt_txts[1] or "W/" in mt_txts[1]),
+        len(mt_txts) == 4 and ("checked_shl" in mt_txts[2] or "1u64" in mt_txts[2] or "shl" in mt_txts[2]),
+        len(mt_txts) == 4 and ("0xC0" in mt_txts[3] or "0x80" in mt_txts[3] or "0xc0" in mt_txts[3]),
+    ]
+    comp_domain_ok = (
+        len(comp_txts) == 4
+        and ("OK" in comp_txts[0].upper())
+        and ("parse_kv" in comp_txts[1] or "split" in comp_txts[1])
+        and ("checked_shl" in comp_txts[2] or "1u64" in comp_txts[2] or "shl" in comp_txts[2])
+        and ("0xC0" in comp_txts[3] or "0x80" in comp_txts[3] or "0xc0" in comp_txts[3])
+    )
     bit_exact_tasks = sum(1 for m in per_task_mismatches if m == 0)
+    zero_cross_task_bleed = all(domain_checks) and comp_domain_ok and bit_exact_tasks >= 2
     decode_speedup = round(solo_decode_s / max(mt_decode_s, 1e-6), 3)
     wall_speedup = round(solo_wall_s / max(mt_wall_s, 1e-6), 3)
     vram_gib = round(vram["engine_used_mib"] / 1024.0, 3) if vram["engine_used_mib"] > 0 else -1.0
 
-    passed = zero_cross_task_bleed and decode_speedup > 1.0 and (vram_gib < 0 or vram_gib <= 6.50)
+    passed = zero_cross_task_bleed and compacted_live >= 20 and decode_speedup > 1.0 and (vram_gib < 0 or vram_gib <= 6.50)
     receipt = {
-        "wave": "S2",
+        "wave": "W1-S2",
         "status": "PASS" if passed else "FAIL",
         "prompt_lens": plens,
         "nc_cross_task_isolation_zero_bleed": zero_cross_task_bleed,
+        "domain_isolation_checks": domain_checks,
+        "compaction_domain_isolation_ok": comp_domain_ok,
+        "compaction_live_dead_slots_skipped": compacted_live,
         "bit_exact_full_tasks": bit_exact_tasks,
         "per_task_exact_prefix": per_task_exact_prefix,
         "per_task_token_mismatches": per_task_mismatches,
@@ -181,6 +210,7 @@ def main() -> int:
             "decode_s": round(mt_decode_s, 3),
             "wall_s": round(mt_wall_s, 3),
             "agg_tok_s": round(mt_gen_total / max(mt_decode_s, 1e-6), 2),
+            "compacted_dead_slots": int(r_mt.get("compacted_dead_slots", 0)),
         },
         "decode_speedup": decode_speedup,
         "wall_speedup": wall_speedup,

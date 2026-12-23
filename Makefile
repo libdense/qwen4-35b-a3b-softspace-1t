@@ -15,7 +15,7 @@ cpu: bin/qwen4_jolt_sc100m_cpu
 
 pulsar: bin/libpulsar_pod.so bin/test_pulsar_ipr_bridge
 
-cuda: bin/qwen4_swarm_cuda bin/test_hwm1_n2_mlora bin/qwen4_jolt_sc100m_sm75_sm86
+cuda: bin/qwen4_swarm_cuda bin/test_hwm1_n2_mlora bin/qwen4_jolt_sc100m_sm75_sm86 bin/sc_boundary_fuzzer_sm75_sm86
 
 bin/qwen4_cpu_avx2_local.o: engines/qwen4_1t/qwen4_cpu_avx2_local.c engines/qwen4_1t/qwen4_cpu_avx2_local.h
 	@mkdir -p bin
@@ -31,13 +31,13 @@ bin/qwen4_jolt_sc100m_cpu: engines/qwen4_1t/qwen4_jolt_sc100m_cpu_ref.c engines/
 
 PULSAR_CFLAGS := $(CFLAGS) -Wno-stringop-overread -Wno-stringop-overflow -Wno-maybe-uninitialized
 
-bin/libpulsar_pod.so: engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.h engines/pulsar_pod/sc_patch_mutator.c engines/pulsar_pod/sc_patch_mutator.h $(PULSAR_SRC)
+bin/libpulsar_pod.so: engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.h engines/pulsar_pod/sc_patch_mutator.c engines/pulsar_pod/sc_patch_mutator.h engines/pulsar_pod/sc_hyper_patch_search.c engines/pulsar_pod/sc_hyper_patch_search.h $(PULSAR_SRC)
 	@mkdir -p bin
-	$(CC) $(PULSAR_CFLAGS) -fPIC -shared -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/sc_patch_mutator.c $(PULSAR_SRC) -o $@
+	$(CC) $(PULSAR_CFLAGS) -fPIC -shared -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/sc_patch_mutator.c engines/pulsar_pod/sc_hyper_patch_search.c $(PULSAR_SRC) -o $@
 
-bin/test_pulsar_ipr_bridge: engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.h engines/pulsar_pod/sc_patch_mutator.c engines/pulsar_pod/sc_patch_mutator.h $(PULSAR_SRC)
+bin/test_pulsar_ipr_bridge: engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.h engines/pulsar_pod/sc_patch_mutator.c engines/pulsar_pod/sc_patch_mutator.h engines/pulsar_pod/sc_hyper_patch_search.c engines/pulsar_pod/sc_hyper_patch_search.h $(PULSAR_SRC)
 	@mkdir -p bin
-	$(CC) $(PULSAR_CFLAGS) -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/sc_patch_mutator.c $(PULSAR_SRC) -o $@
+	$(CC) $(PULSAR_CFLAGS) -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/sc_patch_mutator.c engines/pulsar_pod/sc_hyper_patch_search.c $(PULSAR_SRC) -o $@
 
 bin/qwen4_swarm_cuda: engines/qwen4_1t/qwen4_swarm_cuda.cu engines/qwen4_1t/kv_cavity_o1.cuh engines/qwen4_1t/hwm1_n2_mlora.cuh engines/qwen4_1t/qwen4_hwm1_state_table.h engines/qwen4_1t/qwen4_q2lm_kernels.cuh engines/qwen4_1t/qwen4_wmma_prefill.cuh engines/qwen4_1t/qwen4_entropy_tree.cuh bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o
 	@mkdir -p bin
@@ -51,6 +51,10 @@ bin/qwen4_jolt_sc100m_sm75_sm86: engines/qwen4_1t/qwen4_jolt_sc100m_sm75_sm86.cu
 	@mkdir -p bin
 	$(NVCC) $(NVCC_CCBIN) -O3 -gencode arch=compute_75,code=sm_75 -gencode arch=compute_86,code=sm_86 --fmad=false -Iengines/qwen4_1t $< -o $@
 
+bin/sc_boundary_fuzzer_sm75_sm86: engines/qwen4_1t/sc_boundary_fuzzer_sm75_sm86.cu
+	@mkdir -p bin
+	$(NVCC) $(NVCC_CCBIN) -O3 -gencode arch=compute_75,code=sm_75 -gencode arch=compute_86,code=sm_86 --fmad=false $< -o $@
+
 lean:
 	$(LEAN) -DwarningAsError=true lean/Qwen4JoltFusionProofs.lean
 	$(LEAN) -DwarningAsError=true lean/Qwen4LeaderboardProofs.lean
@@ -58,6 +62,7 @@ lean:
 	$(LEAN) -DwarningAsError=true lean/Qwen4Zenith85Proofs.lean
 	$(LEAN) -DwarningAsError=true lean/Qwen4Zenith85V2Proofs.lean
 	$(LEAN) -DwarningAsError=true lean/Qwen4Zenith85V3Proofs.lean
+	$(LEAN) -DwarningAsError=true lean/Qwen4ZenithV4Proofs.lean
 
 test: cpu cuda
 	./bin/qwen4_swarm_cuda --self-test

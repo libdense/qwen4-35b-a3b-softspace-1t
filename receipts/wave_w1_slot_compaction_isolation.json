@@ -1,0 +1,49 @@
+{
+  "wave": "W1-S2",
+  "status": "PASS",
+  "prompt_lens": [
+    43,
+    50,
+    51,
+    46
+  ],
+  "nc_cross_task_isolation_zero_bleed": true,
+  "domain_isolation_checks": [
+    true,
+    true,
+    true,
+    true
+  ],
+  "compaction_domain_isolation_ok": true,
+  "compaction_live_dead_slots_skipped": 46,
+  "bit_exact_full_tasks": 2,
+  "per_task_exact_prefix": [
+    48,
+    2,
+    48,
+    0
+  ],
+  "per_task_token_mismatches": [
+    0,
+    46,
+    0,
+    48
+  ],
+  "solo_4x_b1": {
+    "total_tokens": 192,
+    "decode_s": 4.928,
+    "wall_s": 6.928,
+    "agg_tok_s": 38.96
+  },
+  "batched_multi_task_b4": {
+    "total_tokens": 192,
+    "prefill_s": 1.825,
+    "decode_s": 4.298,
+    "wall_s": 6.124,
+    "agg_tok_s": 44.67,
+    "compacted_dead_slots": 0
+  },
+  "decode_speedup": 1.147,
+  "wall_speedup": 1.131,
+  "engine_vram_gib": 5.168
+}

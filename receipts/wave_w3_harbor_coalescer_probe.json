@@ -1,0 +1,70 @@
+{
+  "wave": "W3-harbor-coalescer-probe",
+  "status": "PASS",
+  "concurrent_clients": 4,
+  "wave_wall_s": 7.463,
+  "coalesced_waves": 1,
+  "coalesced_requests": 4,
+  "pulsar_ipr": {
+    "native_pod_loaded": true,
+    "pbit_slab_bytes": 237600,
+    "ipr_turns": 4,
+    "b1_fast_turns": 4,
+    "entropy_tree_turns": 0,
+    "coalesced_waves": 1,
+    "coalesced_requests": 4,
+    "branches_evaluated": 4,
+    "preflight_rejects": 0,
+    "shadow_passes": 0,
+    "shadow_repairs": 0,
+    "s1_silicon_repairs": 0,
+    "fast_exits_n3a0": 0,
+    "breaker_critiques": 0,
+    "adversarial_audits": 0,
+    "runner_up_pivots": 0,
+    "tool_recoveries": 0,
+    "brent_pivots": 0,
+    "pod_rewind_errors": 0
+  },
+  "engine_vram_used_mib": 5932.0,
+  "vram_total_used_mib": 6923.0,
+  "swap_kb": 0,
+  "clients": [
+    {
+      "client_idx": 0,
+      "wall_ms": 7461.14,
+      "tool_calls": 1,
+      "first_tool": "bash",
+      "content_preview": "",
+      "coalesced": false,
+      "batch_size": 1
+    },
+    {
+      "client_idx": 1,
+      "wall_ms": 7460.59,
+      "tool_calls": 1,
+      "first_tool": "bash",
+      "content_preview": "",
+      "coalesced": false,
+      "batch_size": 1
+    },
+    {
+      "client_idx": 2,
+      "wall_ms": 7460.0,
+      "tool_calls": 1,
+      "first_tool": "bash",
+      "content_preview": "",
+      "coalesced": false,
+      "batch_size": 1
+    },
+    {
+      "client_idx": 3,
+      "wall_ms": 7459.86,
+      "tool_calls": 1,
+      "first_tool": "bash",
+      "content_preview": "",
+      "coalesced": false,
+      "batch_size": 1
+    }
+  ]
+}

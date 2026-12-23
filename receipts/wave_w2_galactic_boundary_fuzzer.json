@@ -1,0 +1,20 @@
+{
+  "wave": "W2-O3",
+  "status": "PASS",
+  "hwm1_tamper_caught": "256/256",
+  "cuda_graph_fused": true,
+  "total_candidates": 1048576,
+  "clean_count": 786432,
+  "repaired_count": 196608,
+  "quarantined_count": 65536,
+  "conservation_exact": true,
+  "total_evals": 84869120,
+  "n3a_2p64_proofs": 1048576,
+  "mdl_dummy_rejected": 64,
+  "T_hot_GPU_ms": 0.886,
+  "T_hot_wall_ms": 0.900,
+  "throughput_gevals_s": 95.815,
+  "hot_disk_write_bytes_delta": 0,
+  "h2d_law_upload_bytes": 0,
+  "checksum_xor": "0x0000000000000000"
+}

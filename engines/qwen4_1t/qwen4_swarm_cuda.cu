@@ -1428,15 +1428,17 @@ __global__ void kernel_ple_fuse_step(
     const __nv_bfloat16* __restrict__ d_val,       // [B, Q4_DIM]
     const __nv_bfloat16* __restrict__ d_nc_w,      // [Q4_HC_DIM]
     const __nv_bfloat16* __restrict__ d_c_w,       // [Q4_HC_DIM * 4]
-    float* __restrict__ d_hist_all,                // [B, 9 * Q4_HC_DIM]
-    __nv_bfloat16* __restrict__ d_hy               // [B, Q4_HC_DIM] in/out
+    float* __restrict__ d_hist_all,                // [B_max, 9 * Q4_HC_DIM]
+    __nv_bfloat16* __restrict__ d_hy,              // [B, Q4_HC_DIM] in/out
+    const int* __restrict__ slot_map = NULL
 ) {
     int b = blockIdx.x;
+    int sb = slot_map ? slot_map[b] : b;
     int tid = threadIdx.x;
     const __nv_bfloat16* kn  = d_kn  + (size_t)b * Q4_HC_DIM;
     const __nv_bfloat16* qn  = d_qn  + (size_t)b * Q4_HC_DIM;
     const __nv_bfloat16* val = d_val + (size_t)b * Q4_DIM;
-    float* hist = d_hist_all + (size_t)b * 9u * Q4_HC_DIM;
+    float* hist = d_hist_all + (size_t)sb * 9u * Q4_HC_DIM;
     __nv_bfloat16* hy = d_hy + (size_t)b * Q4_HC_DIM;
 
     __shared__ float s_red[256];
@@ -1906,12 +1908,15 @@ __global__ void kernel_causal_conv1d_step_silu(
     __nv_bfloat16* __restrict__ conv_state,
     const __nv_bfloat16* __restrict__ w,
     __nv_bfloat16* __restrict__ y_out,
-    int B, int C
+    int B, int C,
+    const int* __restrict__ slot_map = NULL
 ) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= B * C) return;
+    int b = idx / C;
     int c = idx % C;
-    int st_off = idx * 3;
+    int sb = slot_map ? slot_map[b] : b;
+    int st_off = (sb * C + c) * 3;
     float s0 = bf16_to_f32(conv_state[st_off + 0]);
     float s1 = bf16_to_f32(conv_state[st_off + 1]);
     float s2 = bf16_to_f32(conv_state[st_off + 2]);
@@ -2020,10 +2025,12 @@ __global__ void kernel_gated_deltanet_step(
     const __nv_bfloat16* __restrict__ a_log,
     const __nv_bfloat16* __restrict__ dt_bias,
     float* __restrict__ S,
-    float* __restrict__ out
+    float* __restrict__ out,
+    const int* __restrict__ slot_map = NULL
 ) {
     int bh = blockIdx.x;
     int b = bh / Q4_LIN_V_HEADS;
+    int sb = slot_map ? slot_map[b] : b;
     int hv = bh % Q4_LIN_V_HEADS;
     int hk = hv >> 1;
     int d = threadIdx.x;
@@ -2053,7 +2060,7 @@ __global__ void kernel_gated_deltanet_step(
     float decay = expf(g);
     float beta = fast_sigmoid(b_val);
 
-    float* S_head = S + (size_t)bh * 128u * 128u;
+    float* S_head = S + (size_t)(sb * Q4_LIN_V_HEADS + hv) * 128u * 128u;
     float kv_mem = 0.0f;
     for (int k = 0; k < 128; ++k) {
         float s_kd = S_head[k * 128 + d] * decay;
@@ -2275,10 +2282,12 @@ __global__ void kernel_quantize_kv_step_q8_batch_pos(
     float*  __restrict__ k_scale,
     int8_t* __restrict__ v_cache_q8,
     float*  __restrict__ v_scale,
-    int max_seq, const int* __restrict__ d_pos_b
+    int max_seq, const int* __restrict__ d_pos_b,
+    const int* __restrict__ slot_map = NULL
 ) {
     int bh = blockIdx.x;
     int b = bh / Q4_ATTN_KV_HEADS;
+    int sb = slot_map ? slot_map[b] : b;
     int hkv = bh % Q4_ATTN_KV_HEADS;
     int is_v = blockIdx.y;
     int d = threadIdx.x;
@@ -2313,7 +2322,7 @@ __global__ void kernel_quantize_kv_step_q8_batch_pos(
     if (q < -127) q = -127;
     else if (q > 127) q = 127;
 
-    size_t s_idx = ((size_t)b * max_seq + slot) * Q4_ATTN_KV_HEADS + hkv;
+    size_t s_idx = ((size_t)sb * max_seq + slot) * Q4_ATTN_KV_HEADS + hkv;
     int8_t* dst_q = is_v ? v_cache_q8 : k_cache_q8;
     float*  dst_s = is_v ? v_scale    : k_scale;
     dst_q[s_idx * Q4_ATTN_HDIM + d] = static_cast<int8_t>(q);
@@ -2537,10 +2546,12 @@ __global__ void kernel_gqa_attn_step_gated_q8_batch_pos(
     const int8_t* __restrict__ v_cache_q8,
     const float*  __restrict__ v_scale,
     __nv_bfloat16* __restrict__ out,
-    int max_seq, const int* __restrict__ d_pos_b
+    int max_seq, const int* __restrict__ d_pos_b,
+    const int* __restrict__ slot_map = NULL
 ) {
     int bh = blockIdx.x;
     int b = bh / Q4_ATTN_Q_HEADS;
+    int sb = slot_map ? slot_map[b] : b;
     int hq = bh % Q4_ATTN_Q_HEADS;
     int hkv = hq / (Q4_ATTN_Q_HEADS / Q4_ATTN_KV_HEADS);
     int d = threadIdx.x;
@@ -2556,7 +2567,7 @@ __global__ void kernel_gqa_attn_step_gated_q8_batch_pos(
     __shared__ float s_score;
 
     for (int t = 0; t < seq_len; ++t) {
-        size_t s_idx = ((size_t)b * max_seq + t) * Q4_ATTN_KV_HEADS + hkv;
+        size_t s_idx = ((size_t)sb * max_seq + t) * Q4_ATTN_KV_HEADS + hkv;
         size_t kv_off = s_idx * Q4_ATTN_HDIM + d;
         float kf = static_cast<float>(__ldg(k_cache_q8 + kv_off));
         float vf = static_cast<float>(__ldg(v_cache_q8 + kv_off));
@@ -5099,6 +5110,7 @@ struct Qwen4RooflineEngine {
     int64_t*       h_ple_prev2;
     float*         h_ple_conv_hist; // [B_max * 9 * Q4_HC_DIM]
     int*           d_pos_b;         // [L_cap] Wave S2 per-task independent sequence positions
+    int*           d_slot_map_b;    // [L_cap] Wave W1 O(1) active-slot compaction map
 
     uint64_t total_h2d_expert_bytes, total_disk_bytes;
     uint32_t wave_id, unfolded_total, lru_epoch;
@@ -5779,7 +5791,8 @@ struct Qwen4RooflineEngine {
         CUDA_CHECK(cudaMalloc(&d_seeds,  (size_t)L_cap * 8u));
         CUDA_CHECK(cudaMalloc(&d_toks,   (size_t)L_cap * 4u));
         CUDA_CHECK(cudaMalloc(&d_lp,     (size_t)L_cap * 4u));
-        CUDA_CHECK(cudaMalloc(&d_pos_b,  (size_t)L_cap * 4u));
+        CUDA_CHECK(cudaMalloc(&d_pos_b,      (size_t)L_cap * 4u));
+        CUDA_CHECK(cudaMalloc(&d_slot_map_b, (size_t)L_cap * 4u));
         CUDA_CHECK(cudaMalloc(&d_ring,   Q4_HWM_RING * sizeof(Q4HwmState128)));
 
         for (int l = 0; l < Q4_LAYERS; ++l) {
@@ -6277,10 +6290,11 @@ struct Qwen4RooflineEngine {
         if (use_combine) gemm_bf16(d_hnorm, hc.block_inject, d_hc_inj, T, Q4_HC, Q4_HC_DIM);
     }
 
-    void apply_ple_layer1(int T, bool is_prefill, const int* cur_toks) {
+    void apply_ple_layer1(int T, bool is_prefill, const int* cur_toks,
+                          const int* h_slot_map = NULL, const int* d_slot_map = NULL) {
         if (!ple.ready) return;
         for (int i = 0; i < T; ++i) {
-            int bi = is_prefill ? 0 : i;
+            int bi = is_prefill ? 0 : (h_slot_map ? h_slot_map[i] : i);
             int64_t t0 = cur_toks[i];
             int64_t t1 = (t0 == Q4_EOS_ID) ? Q4_EOS_ID : h_ple_prev1[bi];
             int64_t t2 = (t0 == Q4_EOS_ID || t1 == Q4_EOS_ID) ? Q4_EOS_ID : h_ple_prev2[bi];
@@ -6297,7 +6311,7 @@ struct Qwen4RooflineEngine {
         // Zero-Sync GPU Decode Path (0 cudaStreamSynchronize, 0 D2H/H2D round-trips!)
         if (!is_prefill && d_ple_conv_hist != NULL && d_ple_norm_conv != NULL && d_ple_conv1d != NULL) {
             kernel_ple_fuse_step<<<T, 256, 0, stream>>>(
-                d_hc_up, d_hnorm, d_blk, d_ple_norm_conv, d_ple_conv1d, d_ple_conv_hist, d_hyper);
+                d_hc_up, d_hnorm, d_blk, d_ple_norm_conv, d_ple_conv1d, d_ple_conv_hist, d_hyper, d_slot_map);
             ple_hist_dirty_gpu = true;
             return;
         }
@@ -8977,9 +8991,9 @@ struct Qwen4RooflineEngine {
         free(sum_lp); free(cur); free(active); free(next_toks); free(lps);
     }
 
-    /* Wave S2: Single decode step for B independent tasks with per-task positions `pos_b[0..B-1]`
-     * (KV_MODE_Q8), sharing 100% of MoE expert loads across all B tasks in ONE GEMM wave! */
-    void forward_decode_step_multi_pos(int B, const int* pos_b, const int* cur_toks,
+    /* Wave S2 + W1: Single decode step for `active_B` compacted active tasks via `h_slot_map[0..active_B-1]`
+     * (0 dead-slot MoE FLOPs, 0 B state copies, 100% disjoint KV/DeltaNet/PLE slots!). */
+    void forward_decode_step_multi_pos(int B, const int* pos_b, const int* h_slot_map, const int* cur_toks,
                                        const float* temps, const uint64_t* seeds,
                                        int* out_toks, float* out_lps) {
         for (int b = 0; b < B; ++b) {
@@ -8990,10 +9004,11 @@ struct Qwen4RooflineEngine {
         }
         CUDA_CHECK(cudaMemcpyAsync(d_hyper, h_in_buf, (size_t)B * Q4_HC_DIM * 2u, cudaMemcpyHostToDevice, stream));
         CUDA_CHECK(cudaMemcpyAsync(d_pos_b, pos_b, (size_t)B * sizeof(int), cudaMemcpyHostToDevice, stream));
+        CUDA_CHECK(cudaMemcpyAsync(d_slot_map_b, h_slot_map, (size_t)B * sizeof(int), cudaMemcpyHostToDevice, stream));
 
         uint32_t touched = 0;
         for (int l = 0; l < Q4_LAYERS; ++l) {
-            if (l == Q4_PLE_LAYER) apply_ple_layer1(B, false, cur_toks);
+            if (l == Q4_PLE_LAYER) apply_ple_layer1(B, false, cur_toks, h_slot_map, d_slot_map_b);
             const LayerDensePtrs& L = layers[l];
             run_hc_pre(L.attn_hc, B, true);
 
@@ -9003,9 +9018,9 @@ struct Qwen4RooflineEngine {
                 gemm_bf16(d_x, L.lin_a,   d_a,   B, Q4_LIN_V_HEADS, Q4_DIM);
                 gemm_bf16(d_x, L.lin_b,   d_b,   B, Q4_LIN_V_HEADS, Q4_DIM);
                 kernel_causal_conv1d_step_silu<<<(B * Q4_LIN_QKV_DIM + 255) / 256, 256, 0, stream>>>(
-                    d_qkv, d_lin_conv[l], L.lin_conv1d, d_qkv, B, Q4_LIN_QKV_DIM);
+                    d_qkv, d_lin_conv[l], L.lin_conv1d, d_qkv, B, Q4_LIN_QKV_DIM, d_slot_map_b);
                 kernel_gated_deltanet_step<<<B * Q4_LIN_V_HEADS, 128, 0, stream>>>(
-                    d_qkv, d_a, d_b, L.lin_A_log, L.lin_dt_bias, d_lin_S[l], d_dn_out);
+                    d_qkv, d_a, d_b, L.lin_A_log, L.lin_dt_bias, d_lin_S[l], d_dn_out, d_slot_map_b);
                 kernel_rmsnorm_gated_sigmoid<<<B * Q4_LIN_V_HEADS, 128, 0, stream>>>(
                     d_dn_out, d_z, L.lin_norm, d_dn_norm, Q4_LIN_HDIM, Q4_RMS_EPS);
                 gemm_bf16(d_dn_norm, L.lin_out, d_blk, B, Q4_DIM, Q4_LIN_VDIM);
@@ -9020,10 +9035,10 @@ struct Qwen4RooflineEngine {
                 kernel_partial_rope_batch_pos<<<(B * Q4_ATTN_Q_HEADS * 32 + 255) / 256, 256, 0, stream>>>(d_q, B, Q4_ATTN_Q_HEADS, Q4_ATTN_HDIM, d_pos_b);
                 kernel_partial_rope_batch_pos<<<(B * Q4_ATTN_KV_HEADS * 32 + 255) / 256, 256, 0, stream>>>(d_k, B, Q4_ATTN_KV_HEADS, Q4_ATTN_HDIM, d_pos_b);
                 kernel_quantize_kv_step_q8_batch_pos<<<dim3(B * Q4_ATTN_KV_HEADS, 2), 256, 0, stream>>>(
-                    d_k, d_v, d_k_cache_q8[l], d_k_scale[l], d_v_cache_q8[l], d_v_scale[l], max_seq, d_pos_b);
+                    d_k, d_v, d_k_cache_q8[l], d_k_scale[l], d_v_cache_q8[l], d_v_scale[l], max_seq, d_pos_b, d_slot_map_b);
                 kernel_gqa_attn_step_gated_q8_batch_pos<<<B * Q4_ATTN_Q_HEADS, 256, 0, stream>>>(
                     d_q, d_gate, d_k_cache_q8[l], d_k_scale[l], d_v_cache_q8[l], d_v_scale[l],
-                    d_attn_o, max_seq, d_pos_b);
+                    d_attn_o, max_seq, d_pos_b, d_slot_map_b);
                 gemm_bf16(d_attn_o, L.attn_o, d_blk, B, Q4_DIM, Q4_ATTN_Q_HEADS * Q4_ATTN_HDIM);
             }
             if (mlora_tier1.active) mlora_tier1.apply_layer_bf16(l, 0, d_blk, B, stream);
@@ -9109,24 +9124,61 @@ struct Qwen4RooflineEngine {
         CUDA_CHECK(cudaStreamSynchronize(stream));
         double tp1 = now_sec();
 
-        /* Unified cross-task batched decode wave: 1 MoE expert load serves all B tasks! */
+        /* Unified cross-task batched decode wave with Wave W1 O(1) active-slot compaction
+         * (0 MoE FLOPs on dead EOS slots!) + 256-token soft <think> cap! */
+        int* act_map   = (int*)xcalloc((size_t)B, sizeof(int));
+        int* act_pos   = (int*)xcalloc((size_t)B, sizeof(int));
+        int* act_cur   = (int*)xcalloc((size_t)B, sizeof(int));
+        float* act_t   = (float*)xcalloc((size_t)B, sizeof(float));
+        uint64_t* act_s = (uint64_t*)xcalloc((size_t)B, sizeof(uint64_t));
+        uint8_t* in_think = (uint8_t*)xcalloc((size_t)B, sizeof(uint8_t));
+        int* think_cnt = (int*)xcalloc((size_t)B, sizeof(int));
+        for (int b = 0; b < B; ++b) {
+            int pl = task_lens[b];
+            for (int k = i_max(0, pl - 4); k < pl; ++k) {
+                if (task_prompts[b][k] == 248068) in_think[b] = 1;
+                if (task_prompts[b][k] == 248069) in_think[b] = 0;
+            }
+            if (gen_buf[(size_t)b * (size_t)max_tokens] == 248068) in_think[b] = 1;
+            if (gen_buf[(size_t)b * (size_t)max_tokens] == 248069) in_think[b] = 0;
+        }
+
+        uint64_t compacted_dead_slots = 0ULL;
+        const int kSoftThinkCap = 256;
         double td0 = now_sec();
         for (int step = 1; step < max_tokens; ++step) {
-            bool any_active = false;
+            int active_B = 0;
             for (int b = 0; b < B; ++b) {
-                if (active[b] && pos_b[b] < max_seq) any_active = true;
+                if (active[b] && pos_b[b] < max_seq) {
+                    act_map[active_B] = b;
+                    act_pos[active_B] = pos_b[b];
+                    act_cur[active_B] = cur[b];
+                    act_t[active_B]   = temps[b];
+                    act_s[active_B]   = seeds[b];
+                    ++active_B;
+                }
             }
-            if (!any_active) break;
+            if (active_B == 0) break;
+            compacted_dead_slots += (uint64_t)(B - active_B);
 
-            forward_decode_step_multi_pos(B, pos_b, cur, temps, seeds, next_toks, lps);
-            for (int b = 0; b < B; ++b) {
-                if (!active[b]) continue;
-                int nt = next_toks[b];
+            forward_decode_step_multi_pos(active_B, act_pos, act_map, act_cur, act_t, act_s, next_toks, lps);
+            for (int i = 0; i < active_B; ++i) {
+                int b = act_map[i];
+                int nt = next_toks[i];
+                if (nt == 248068) { in_think[b] = 1; think_cnt[b] = 0; }
+                else if (nt == 248069) { in_think[b] = 0; }
+                else if (in_think[b]) {
+                    think_cnt[b] += 1;
+                    if (think_cnt[b] >= kSoftThinkCap) {
+                        nt = 248069;
+                        in_think[b] = 0;
+                    }
+                }
                 int* gb = gen_buf + (size_t)b * (size_t)max_tokens;
                 int gn = gen_len[b];
                 gb[gn++] = nt;
                 gen_len[b] = gn;
-                sum_lp[b] += lps[b];
+                sum_lp[b] += lps[i];
                 cur[b] = nt;
                 pos_b[b] += 1;
                 if (nt == Q4_EOS_ID || nt == 248046 || pos_b[b] >= max_seq) {
@@ -9148,9 +9200,9 @@ struct Qwen4RooflineEngine {
         for (int b = 0; b < B; ++b) total_gen += gen_len[b];
         printf("{\"engine\":\"qwen4-35b-a3b-softspace-multi-task\",\"multi_task\":true,\"branches\":%d,"
                "\"expert_quant\":\"%s\",\"prefill_s\":%.3f,\"decode_s\":%.3f,\"total_gen_tokens\":%d,"
-               "\"agg_tok_s\":%.3f,\"pcie_logits_bytes\":0,\"outputs\":[",
+               "\"compacted_dead_slots\":%llu,\"agg_tok_s\":%.3f,\"pcie_logits_bytes\":0,\"outputs\":[",
                B, use_expert_q2lm ? "q2lm" : (use_q4 ? "q4_0" : "q8"),
-               tp1 - tp0, td1 - td0, total_gen,
+               tp1 - tp0, td1 - td0, total_gen, (unsigned long long)compacted_dead_slots,
                (td1 - td0 > 0.0) ? (total_gen / (td1 - td0)) : 0.0);
         for (int b = 0; b < B; ++b) {
             if (b > 0) printf(",");
@@ -9167,6 +9219,8 @@ struct Qwen4RooflineEngine {
         printf("]}\n");
         fflush(stdout);
 
+        free(act_map); free(act_pos); free(act_cur); free(act_t); free(act_s);
+        free(in_think); free(think_cnt);
         free(temps); free(seeds); free(gen_buf); free(gen_len);
         free(sum_lp); free(cur); free(pos_b); free(active); free(next_toks); free(lps);
     }

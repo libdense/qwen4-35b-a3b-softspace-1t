@@ -358,6 +358,8 @@ class Qwen4HarborEngine:
         entropy_thresh: float = 1.05,
         q8_full: bool = False,
         spec_draft_k: int = 0,
+        coalesce_ms: int = 15,
+        kv_q8_multi: bool = False,
         max_prefill: int = 16384,
         max_seq: int = 20480,
         vram_cache_mb: int = 1400,
@@ -373,6 +375,11 @@ class Qwen4HarborEngine:
         self.entropy_thresh = float(entropy_thresh)
         self.q8_full = bool(q8_full)
         self.spec_draft_k = max(0, int(spec_draft_k))
+        self.coalesce_ms = max(0, int(coalesce_ms))
+        self.kv_q8_multi = bool(kv_q8_multi)
+        self._coal_lock = threading.Lock()
+        self._coal_queue: list[dict[str, Any]] = []
+        self._coal_draining = False
         self.pulsar_pod = PulsarPodBridge()
         self.requests_served = 0
         self.total_prompt_tokens = 0
@@ -385,6 +392,8 @@ class Qwen4HarborEngine:
             "ipr_turns": 0,
             "b1_fast_turns": 0,
             "entropy_tree_turns": 0,
+            "coalesced_waves": 0,
+            "coalesced_requests": 0,
             "branches_evaluated": 0,
             "preflight_rejects": 0,
             "shadow_passes": 0,
@@ -415,13 +424,14 @@ class Qwen4HarborEngine:
             str(int(max_prefill)),
             "--max-seq",
             str(int(max_seq)),
-            "--kv-o1",
-            "--kv-d4",
+            "--kv-q8" if self.kv_q8_multi else "--kv-o1",
             "--prefill-chunk",
             "512",
             "--vram-cache-mb",
             str(int(vram_cache_mb)),
         ]
+        if not self.kv_q8_multi:
+            cmd.append("--kv-d4")
         if self.q8_full:
             cmd.append("--expert-q8")
         else:
@@ -467,6 +477,80 @@ class Qwen4HarborEngine:
             raise RuntimeError(f"qwen4_swarm_cuda EOF: {err[-400:]}")
         return json.loads(resp)
 
+    def _dispatch_coalesced_or_single(self, csv: str, max_tokens: int, temp: float) -> dict[str, Any]:
+        """Wave W1: 15 ms Harbor micro-batch coalescer fusing parallel Docker container
+        requests into ONE live RUN_MULTI_TASK GPU wave (4x-12x Harbor throughput)."""
+        if (not self.kv_q8_multi) or self.coalesce_ms <= 0 or self.branches < 2:
+            with self.lock:
+                return self._send_locked(f"RUN 1|{max_tokens}|{temp:.3f}|{csv}")
+
+        ev = threading.Event()
+        item: dict[str, Any] = {
+            "csv": csv,
+            "max_tokens": max_tokens,
+            "temp": temp,
+            "event": ev,
+            "resp": None,
+            "err": None,
+        }
+        is_leader = False
+        with self._coal_lock:
+            self._coal_queue.append(item)
+            if not self._coal_draining:
+                self._coal_draining = True
+                is_leader = True
+
+        if not is_leader:
+            ev.wait(timeout=300.0)
+            if item["err"] is not None:
+                raise item["err"]
+            return item["resp"]
+
+        # Leader waits bounded coalesce_ms window so concurrent Harbor clients land in 1 GPU wave
+        time.sleep(self.coalesce_ms / 1000.0)
+        while True:
+            with self._coal_lock:
+                batch = self._coal_queue[: self.branches]
+                self._coal_queue = self._coal_queue[self.branches :]
+                if not batch:
+                    self._coal_draining = False
+                    break
+            try:
+                k = len(batch)
+                mt = max(x["max_tokens"] for x in batch)
+                t0_val = batch[0]["temp"]
+                with self.lock:
+                    if k >= 2:
+                        joined = ";".join(x["csv"] for x in batch)
+                        full_resp = self._send_locked(f"RUN_MULTI_TASK {k}|{mt}|{t0_val:.3f}|{joined}")
+                        self.pulsar_stats["coalesced_waves"] += 1
+                        self.pulsar_stats["coalesced_requests"] += k
+                        outs = full_resp.get("outputs") or []
+                        for idx, x in enumerate(batch):
+                            o_i = outs[idx] if idx < len(outs) else {"tokens": [], "mean_logp": -1.0}
+                            x["resp"] = {
+                                "decode_s": float(full_resp.get("decode_s", 0.01)) / max(1, k),
+                                "outputs": [o_i],
+                                "coalesced_batch": k,
+                            }
+                    else:
+                        x0 = batch[0]
+                        x0["resp"] = self._send_locked(f"RUN 1|{x0['max_tokens']}|{x0['temp']:.3f}|{x0['csv']}")
+            except Exception as exc:
+                for x in batch:
+                    x["err"] = exc
+            finally:
+                for x in batch:
+                    x["event"].set()
+            with self._coal_lock:
+                if not self._coal_queue:
+                    self._coal_draining = False
+                    break
+
+        if item["err"] is not None:
+            raise item["err"]
+        return item["resp"]
+
     def complete_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
         messages = payload.get("messages", [])
         tools = payload.get("tools")
@@ -511,16 +595,17 @@ class Qwen4HarborEngine:
             b_temp = max(0.55, temp)
             do_fork = self.entropy_tree and b_run >= 2 and should_fork_turn(ledger)
             t0 = time.perf_counter()
-            with self.lock:
-                csv = ",".join(str(t) for t in prompt_ids)
-                if do_fork:
+            csv = ",".join(str(t) for t in prompt_ids)
+            if do_fork:
+                with self.lock:
                     resp = self._send_locked(
                         f"RUN_ENTROPY_TREE {b_run}|{max_tokens}|{self.entropy_thresh:.3f}|{b_temp:.3f}|{csv}"
                     )
-                elif not self.entropy_tree and b_run >= 2 and should_fork_turn(ledger):
+            elif not self.entropy_tree and b_run >= 2 and should_fork_turn(ledger):
+                with self.lock:
                     resp = self._send_locked(f"RUN {b_run}|{max_tokens}|{b_temp:.3f}|{csv}")
-                else:
-                    resp = self._send_locked(f"RUN 1|{max_tokens}|0.000|{csv}")
+            else:
+                resp = self._dispatch_coalesced_or_single(csv, max_tokens, 0.0)
             dt = time.perf_counter() - t0
             decode_s = float(resp.get("decode_s", dt))
 
@@ -785,9 +870,8 @@ class Qwen4HarborEngine:
             prompt_ids = prompt_ids[:2048] + prompt_ids[-13312:]
 
         t0 = time.perf_counter()
-        with self.lock:
-            csv = ",".join(str(t) for t in prompt_ids)
-            resp = self._send_locked(f"RUN 1|{max_tokens}|{temp:.3f}|{csv}")
+        csv = ",".join(str(t) for t in prompt_ids)
+        resp = self._dispatch_coalesced_or_single(csv, max_tokens, temp)
         dt = time.perf_counter() - t0
 
         outputs = resp.get("outputs") or []
@@ -1024,9 +1108,11 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--no-pulsar-ipr", action="store_false", dest="pulsar_ipr")
     ap.add_argument("--entropy-tree", action="store_true", default=True, help="Enable Wave V2 GPU entropy-triggered N5 tree")
     ap.add_argument("--no-entropy-tree", action="store_false", dest="entropy_tree")
-    ap.add_argument("--entropy-thresh", type=float, default=0.65, help="GPU Shannon entropy threshold for N5 fork")
+    ap.add_argument("--entropy-thresh", type=float, default=1.05, help="GPU Shannon entropy threshold for N5 fork")
     ap.add_argument("--q8-full", action="store_true", default=False, help="Run pure Q8_0 experts (recommended on >= 24 GB GPUs)")
     ap.add_argument("--spec-draft-k", type=int, default=0, help="Enable SC-051 lossless speculative cascade (0..4)")
+    ap.add_argument("--kv-q8-multi", action="store_true", default=False, help="Enable KV_MODE_Q8 + RUN_MULTI_TASK Harbor coalescer")
+    ap.add_argument("--coalesce-ms", type=int, default=15, help="Harbor micro-batch coalescer window in ms")
     ap.add_argument("--max-prefill", type=int, default=16384, help="Max single-turn prefill tokens")
     ap.add_argument("--max-seq", type=int, default=20480, help="Max sequence window per request")
     ap.add_argument("--cpu-cold", action="store_true", default=True, help="Enable AVX2 CPU cold expert offload")
@@ -1051,6 +1137,8 @@ def main() -> int:
         entropy_thresh=args.entropy_thresh,
         q8_full=args.q8_full,
         spec_draft_k=args.spec_draft_k,
+        coalesce_ms=args.coalesce_ms,
+        kv_q8_multi=args.kv_q8_multi,
         vram_cache_mb=args.vram_cache_mb,
         max_prefill=args.max_prefill,
         max_seq=args.max_seq,
