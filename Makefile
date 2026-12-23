@@ -63,6 +63,7 @@ lean:
 	$(LEAN) -DwarningAsError=true lean/Qwen4Zenith85V2Proofs.lean
 	$(LEAN) -DwarningAsError=true lean/Qwen4Zenith85V3Proofs.lean
 	$(LEAN) -DwarningAsError=true lean/Qwen4ZenithV4Proofs.lean
+	$(LEAN) -DwarningAsError=true lean/Qwen4ZenithV5Proofs.lean
 
 test: cpu cuda
 	./bin/qwen4_swarm_cuda --self-test

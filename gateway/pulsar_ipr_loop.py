@@ -848,9 +848,17 @@ def build_breaker_critique_messages(
 def build_tool_recovery_messages(
     base_messages: list[dict[str, Any]],
     ledger: dict[str, Any] | None = None,
+    *,
+    force_direct_edit: bool = False,
 ) -> list[dict[str, Any]]:
     out = [dict(m) for m in base_messages]
-    if ledger is not None and not ledger.get("has_mutated"):
+    if force_direct_edit:
+        prompt = (
+            "CRITICAL: You have not emitted a single tool call yet. Stop deliberating and emit ONE direct "
+            "<tool_call> right now using edit_file(path, old_text, new_text) or write_file(path, content) "
+            "to apply the exact fix cleanly."
+        )
+    elif ledger is not None and not ledger.get("has_mutated"):
         prompt = (
             "You have only inspected the workspace and have NOT applied any fix yet. "
             "Do NOT stop with prose. Emit a valid edit_file, write_file, or bash tool call now "

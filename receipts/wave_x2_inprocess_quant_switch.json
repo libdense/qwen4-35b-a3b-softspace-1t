@@ -1,0 +1,18 @@
+{
+  "wave": "X2-inprocess-quant-switch",
+  "status": "PASS",
+  "toggles_executed": 10,
+  "all_toggles_ok": true,
+  "mean_switch_ms": 0.039,
+  "max_switch_ms": 0.058,
+  "v4_cold_reboot_ms": 42952.0,
+  "speedup_vs_cold_reboot": 1101333.3,
+  "q4_vram_slots": 622,
+  "q8_vram_slots": 348,
+  "vram_before_mib": 5086.0,
+  "vram_after_mib": 5086.0,
+  "vram_delta_mib": 0.0,
+  "q4_math_text": "391",
+  "q8_math_text": "391",
+  "nc_invalid_quant_rejected": true
+}

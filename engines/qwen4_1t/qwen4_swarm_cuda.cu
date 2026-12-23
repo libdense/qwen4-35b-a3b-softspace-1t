@@ -3067,7 +3067,9 @@ __global__ void kernel_commit_hwm_frame(
 // ============================================================================
 struct VramExpertLRU {
     int      num_slots;
+    int      max_meta_slots;
     size_t   slot_bytes;
+    size_t   pool_bytes;
     uint8_t* d_slab;
 
     int32_t  exp_to_slot[Q4_TOTAL_EXPERTS];
@@ -3084,7 +3086,9 @@ struct VramExpertLRU {
 
     void init_empty(void) {
         num_slots = 0;
+        max_meta_slots = 0;
         slot_bytes = 0;
+        pool_bytes = 0;
         d_slab = NULL;
         slot_to_exp = NULL;
         lru_prev = NULL;
@@ -3096,20 +3100,9 @@ struct VramExpertLRU {
         for (int l = 0; l < Q4_LAYERS; ++l) { layer_head[l] = -1; layer_tail[l] = -1; layer_cap[l] = 0; }
     }
 
-    void allocate(int slots, size_t bytes_per_slot, int alloc_gpu) {
-        init_empty();
-        if (slots <= 0 || bytes_per_slot == 0) return;
-        if (slots > Q4_TOTAL_EXPERTS) slots = Q4_TOTAL_EXPERTS;
-        num_slots = slots;
-        slot_bytes = bytes_per_slot;
-        if (alloc_gpu) {
-            CUDA_CHECK(cudaMalloc(&d_slab, (size_t)num_slots * slot_bytes));
-        }
-        slot_to_exp     = (int32_t*)xmalloc((size_t)num_slots * sizeof(int32_t));
-        lru_prev        = (int32_t*)xmalloc((size_t)num_slots * sizeof(int32_t));
-        lru_next        = (int32_t*)xmalloc((size_t)num_slots * sizeof(int32_t));
-        slot_busy_epoch = (uint32_t*)xcalloc((size_t)num_slots, sizeof(uint32_t));
-
+    void relink_layers(void) {
+        for (int i = 0; i < Q4_TOTAL_EXPERTS; ++i) exp_to_slot[i] = -1;
+        if (slot_busy_epoch && num_slots > 0) memset(slot_busy_epoch, 0, (size_t)num_slots * sizeof(uint32_t));
         int base_cap = num_slots / Q4_LAYERS;
         int rem = num_slots % Q4_LAYERS;
         int cursor = 0;
@@ -3131,6 +3124,43 @@ struct VramExpertLRU {
             }
             cursor += cap;
         }
+    }
+
+    void allocate(int slots, size_t bytes_per_slot, int alloc_gpu) {
+        init_empty();
+        if (slots <= 0 || bytes_per_slot == 0) return;
+        if (slots > Q4_TOTAL_EXPERTS) slots = Q4_TOTAL_EXPERTS;
+        num_slots = slots;
+        max_meta_slots = slots;
+        slot_bytes = bytes_per_slot;
+        pool_bytes = (size_t)num_slots * slot_bytes;
+        if (alloc_gpu) {
+            CUDA_CHECK(cudaMalloc(&d_slab, pool_bytes));
+        }
+        slot_to_exp     = (int32_t*)xmalloc((size_t)max_meta_slots * sizeof(int32_t));
+        lru_prev        = (int32_t*)xmalloc((size_t)max_meta_slots * sizeof(int32_t));
+        lru_next        = (int32_t*)xmalloc((size_t)max_meta_slots * sizeof(int32_t));
+        slot_busy_epoch = (uint32_t*)xcalloc((size_t)max_meta_slots, sizeof(uint32_t));
+        relink_layers();
+    }
+
+    /* Wave X2: Zero-allocation, zero-VRAM-leak in-place repartition across Q4 <-> Q8 switches! */
+    void repartition_in_place(size_t new_slab_bytes) {
+        if (!d_slab || pool_bytes == 0 || new_slab_bytes == 0) return;
+        int new_slots = (int)(pool_bytes / new_slab_bytes);
+        if (new_slots > Q4_TOTAL_EXPERTS) new_slots = Q4_TOTAL_EXPERTS;
+        if (new_slots > max_meta_slots) {
+            slot_to_exp     = (int32_t*)realloc(slot_to_exp, (size_t)new_slots * sizeof(int32_t));
+            lru_prev        = (int32_t*)realloc(lru_prev, (size_t)new_slots * sizeof(int32_t));
+            lru_next        = (int32_t*)realloc(lru_next, (size_t)new_slots * sizeof(int32_t));
+            slot_busy_epoch = (uint32_t*)realloc(slot_busy_epoch, (size_t)new_slots * sizeof(uint32_t));
+            max_meta_slots  = new_slots;
+        }
+        num_slots  = new_slots;
+        slot_bytes = new_slab_bytes;
+        req_hits   = 0;
+        req_misses = 0;
+        relink_layers();
     }
 
     void destroy(void) {
@@ -4831,7 +4861,7 @@ static int run_self_test(void) {
 // Pure-C N5 Exact Root State Snapshot (DeltaNet + PLE + Tier-0 KV + Prompt IDs)
 // ============================================================================
 static constexpr int N5_USER_SLOTS  = 8;
-static constexpr int N5_AUTO_SLOTS  = 2;
+static constexpr int N5_AUTO_SLOTS  = 12;
 static constexpr int N5_TOTAL_SLOTS = N5_USER_SLOTS + N5_AUTO_SLOTS;
 
 struct N5RootSnapshot {
@@ -5006,6 +5036,16 @@ struct Qwen4RooflineEngine {
     uint8_t* moe_host_slabs[Q4_LAYERS];
     int      moe_host_pinned[Q4_LAYERS];
     size_t   expert_slab_bytes;
+
+    // Wave X2: Dual host-resident Q4/Q8 slabs for < 5 ms zero-reload SET_EXPERT_QUANT q4|q8!
+    char     saved_q8_pack_path[1024];
+    uint8_t* alt_q4_slabs[Q4_LAYERS];
+    uint8_t* alt_q8_slabs[Q4_LAYERS];
+    bool     has_q4_slabs;
+    bool     has_q8_slabs;
+
+    // Wave X3: Universal soft </think> cap (default 256 tokens; 0 = disabled)
+    int      soft_think_cap;
 
     // GPU scratch (sized for max(B_max, prefill_chunk) — decoupled from P_max!)
     int B_max, P_max, prefill_chunk, T_cap, max_seq;
@@ -5380,6 +5420,112 @@ struct Qwen4RooflineEngine {
         }
     }
 
+    static inline void apply_soft_think_cap(int& nt, uint8_t& in_think, int& think_cnt, int cap) {
+        if (cap <= 0) return;
+        if (nt == 248068) {
+            in_think = 1;
+            think_cnt = 0;
+        } else if (nt == 248069) {
+            in_think = 0;
+        } else if (in_think) {
+            think_cnt += 1;
+            if (think_cnt >= cap) {
+                nt = 248069;
+                in_think = 0;
+            }
+        }
+    }
+
+    static inline uint8_t detect_prompt_in_think(const int* toks, int len, int first_tok) {
+        uint8_t in_t = 0;
+        for (int k = i_max(0, len - 6); k < len; ++k) {
+            if (toks[k] == 248068) in_t = 1;
+            if (toks[k] == 248069) in_t = 0;
+        }
+        if (first_tok == 248068) in_t = 1;
+        if (first_tok == 248069) in_t = 0;
+        return in_t;
+    }
+
+    /* Wave X2: Load ONLY the 40 MoE Q8 expert layers into alt_q8_slabs (0 B extra VRAM, skips dense!). */
+    bool load_q8_experts_only(const char* pack_path) {
+        if (has_q8_slabs) return true;
+        if (!pack_path || !pack_path[0]) return false;
+        int fd = open(pack_path, O_RDONLY);
+        if (fd < 0) return false;
+        uint64_t magic = 0;
+        if (read(fd, &magic, 8) != 8 || magic != Q4_PACK_MAGIC_Q8) { close(fd); return false; }
+        uint32_t n_dense = 0;
+        if (!read_all_fd(fd, &n_dense, 4)) { close(fd); return false; }
+        for (uint32_t i = 0; i < n_dense; ++i) {
+            uint32_t klen = 0; uint64_t blen = 0;
+            if (!read_all_fd(fd, &klen, 4) || klen >= 512) { close(fd); return false; }
+            if (lseek(fd, (off_t)klen, SEEK_CUR) < 0 || !read_all_fd(fd, &blen, 8)) { close(fd); return false; }
+            if (lseek(fd, (off_t)blen, SEEK_CUR) < 0) { close(fd); return false; }
+        }
+        int8_t* tmp_gu_q = (int8_t*)xmalloc((size_t)Q4_EXPERTS * kGuElems);
+        float*  tmp_gu_s = (float*)xmalloc((size_t)Q4_EXPERTS * kGuRows * sizeof(float));
+        int8_t* tmp_dn_q = (int8_t*)xmalloc((size_t)Q4_EXPERTS * kDnElems);
+        float*  tmp_dn_s = (float*)xmalloc((size_t)Q4_EXPERTS * kDnRows * sizeof(float));
+        size_t layer_bytes = (size_t)Q4_EXPERTS * kExpertQ8Bytes;
+        for (int l = 0; l < Q4_LAYERS; ++l) {
+            if (!read_all_fd(fd, tmp_gu_q, (size_t)Q4_EXPERTS * kGuElems) ||
+                !read_all_fd(fd, tmp_gu_s, (size_t)Q4_EXPERTS * kGuRows * sizeof(float)) ||
+                !read_all_fd(fd, tmp_dn_q, (size_t)Q4_EXPERTS * kDnElems) ||
+                !read_all_fd(fd, tmp_dn_s, (size_t)Q4_EXPERTS * kDnRows * sizeof(float))) {
+                free(tmp_gu_q); free(tmp_gu_s); free(tmp_dn_q); free(tmp_dn_s);
+                close(fd);
+                return false;
+            }
+            if (posix_memalign((void**)&alt_q8_slabs[l], 64, layer_bytes) != 0) {
+                free(tmp_gu_q); free(tmp_gu_s); free(tmp_dn_q); free(tmp_dn_s);
+                close(fd);
+                return false;
+            }
+            for (int e = 0; e < Q4_EXPERTS; ++e) {
+                uint8_t* dst = alt_q8_slabs[l] + (size_t)e * kExpertQ8Bytes;
+                memcpy(dst + kGuQ8QOff, tmp_gu_q + (size_t)e * kGuElems, kGuElems);
+                memcpy(dst + kGuQ8SOff, tmp_gu_s + (size_t)e * kGuRows,  kGuRows * 4u);
+                memcpy(dst + kDnQ8QOff, tmp_dn_q + (size_t)e * kDnElems, kDnElems);
+                memcpy(dst + kDnQ8SOff, tmp_dn_s + (size_t)e * kDnRows,  kDnRows * 4u);
+            }
+        }
+        free(tmp_gu_q); free(tmp_gu_s); free(tmp_dn_q); free(tmp_dn_s);
+        close(fd);
+        has_q8_slabs = true;
+        return true;
+    }
+
+    /* Wave X2: Instant in-process Q4 <-> Q8 tier switch (0 B VRAM leak, clears stale N5 slots!). */
+    bool switch_expert_quant(bool want_q4, double* out_switch_ms) {
+        double t0 = now_sec();
+        if (want_q4 && !has_q4_slabs) return false;
+        if (!want_q4 && !has_q8_slabs) {
+            if (!load_q8_experts_only(saved_q8_pack_path)) return false;
+            t0 = now_sec();
+        }
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        CUDA_CHECK(cudaStreamSynchronize(copy_stream));
+        use_q4 = want_q4;
+        use_expert_d4 = false;
+        use_expert_q2lm = false;
+        expert_slab_bytes = want_q4 ? kExpertQ4Bytes : kExpertQ8Bytes;
+        for (int l = 0; l < Q4_LAYERS; ++l) {
+            moe_host_slabs[l] = want_q4 ? alt_q4_slabs[l] : alt_q8_slabs[l];
+        }
+        vram_lru.repartition_in_place(expert_slab_bytes);
+        if (d_lru_exp_to_slot) {
+            CUDA_CHECK(cudaMemsetAsync(d_lru_exp_to_slot, 0xFF, (size_t)Q4_TOTAL_EXPERTS * sizeof(int32_t), stream));
+        }
+        q4_st_init(&state_tbl, Q4_TIER_RAM, want_q4 ? Q4_QUANT_Q4_0 : Q4_QUANT_Q8, 2u);
+        for (int s = 0; s < N5_TOTAL_SLOTS; ++s) n5_slots[s].valid = false;
+        live_len = 0;
+        live_has_last_hyper = false;
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        if (out_switch_ms) *out_switch_ms = (now_sec() - t0) * 1000.0;
+        return true;
+    }
+
     // Stream-load Q8 pack: in Q4 mode, repacks layer-by-layer into Q4_0 pinned slabs (low peak RAM!)
     bool load_q8_pack_file(const char* pack_path) {
         int fd = open(pack_path, O_RDONLY);
@@ -5530,8 +5676,13 @@ struct Qwen4RooflineEngine {
               KvMode kv_mode_in, int prefill_chunk_in, int vram_cache_mb,
               bool kv_d4_in = false, bool expert_d4_in = false, int spec_draft_k_in = 0,
               bool funnel_lm_in = true, bool expert_q2lm_in = false, const char* q2lm_pack_arg = "",
-              bool cpu_cold_in = false, bool nvme_stream_in = false) {
+              bool cpu_cold_in = false, bool nvme_stream_in = false,
+              bool dual_quant_in = false, int think_cap_in = 256) {
         zero_init();
+        soft_think_cap = (think_cap_in >= 0) ? think_cap_in : 256;
+        if (pack_file && pack_file[0]) {
+            snprintf(saved_q8_pack_path, sizeof(saved_q8_pack_path), "%s", pack_file);
+        }
         use_expert_q2lm = expert_q2lm_in;
         use_expert_d4 = expert_d4_in && !use_expert_q2lm;
         use_q4 = expert_q4 || use_expert_d4 || use_expert_q2lm;
@@ -5706,6 +5857,18 @@ struct Qwen4RooflineEngine {
             }
             free(tmp_gu); free(tmp_dn);
             if (use_q4 && !use_expert_d4 && q4_pack_path[0]) save_q4_pack_file(q4_pack_path);
+        }
+
+        /* Wave X2: Register active host slabs + optional dual-quant Q8 preload for < 5 ms switching */
+        if (use_q4 && !use_expert_d4 && !use_expert_q2lm && moe_host_slabs[0] != NULL) {
+            for (int l = 0; l < Q4_LAYERS; ++l) alt_q4_slabs[l] = moe_host_slabs[l];
+            has_q4_slabs = true;
+            if (dual_quant_in && saved_q8_pack_path[0]) {
+                load_q8_experts_only(saved_q8_pack_path);
+            }
+        } else if (!use_q4 && moe_host_slabs[0] != NULL) {
+            for (int l = 0; l < Q4_LAYERS; ++l) alt_q8_slabs[l] = moe_host_slabs[l];
+            has_q8_slabs = true;
         }
 
         resolve_dense_pointers();
@@ -7185,7 +7348,7 @@ struct Qwen4RooflineEngine {
             return;
         }
         constexpr int V_CHUNK = 16384;
-        if (use_q4 && h_lm_head_q8 != NULL) {
+        if (h_lm_head_q8 != NULL && (use_q4 || h_lm_head_bf16 == NULL)) {
             // 2-slot ping-pong inside the 64 MiB d_w_big buffer (each slot = 16384 * 2048 = 32 MiB!)
             int8_t* d_q_slot[2] = {
                 (int8_t*)d_w_big,
@@ -8449,6 +8612,9 @@ struct Qwen4RooflineEngine {
         int* next_toks = (int*)xcalloc((size_t)branches, sizeof(int));
         float* lps = (float*)xcalloc((size_t)branches, sizeof(float));
 
+        uint8_t* in_think = (uint8_t*)xcalloc((size_t)branches, sizeof(uint8_t));
+        int* think_cnt = (int*)xcalloc((size_t)branches, sizeof(int));
+        uint8_t init_t = detect_prompt_in_think(suffix_toks, S, first_tok);
         for (int b = 0; b < branches; ++b) {
             temps[b] = (b == 0) ? 0.0f : (base_temp > 0.0f ? base_temp * (0.45f + 0.20f * b) : 0.0f);
             seeds[b] = 100003ULL + (uint64_t)b * 7919ULL;
@@ -8457,6 +8623,8 @@ struct Qwen4RooflineEngine {
             sum_lp[b] = first_lp;
             cur[b] = first_tok;
             active[b] = 1;
+            in_think[b] = init_t;
+            think_cnt[b] = 0;
         }
 
         double td0 = now_sec();
@@ -8467,6 +8635,7 @@ struct Qwen4RooflineEngine {
             for (int b = 0; b < branches; ++b) {
                 if (!active[b]) continue;
                 int nt = next_toks[b];
+                apply_soft_think_cap(nt, in_think[b], think_cnt[b], soft_think_cap);
                 int* gb = gen_buf + b * max_tokens;
                 int gn = gen_len[b];
                 gb[gn++] = nt;
@@ -8482,6 +8651,7 @@ struct Qwen4RooflineEngine {
 
         emit_run_json(P_virtual, base_pos, branches, max_tokens, tp1 - tp0, td1 - td0,
                       temps, gen_buf, gen_len, sum_lp);
+        free(in_think); free(think_cnt);
         free(temps); free(seeds); free(gen_buf); free(gen_len);
         free(sum_lp); free(cur); free(active); free(next_toks); free(lps);
     }
@@ -8569,6 +8739,9 @@ struct Qwen4RooflineEngine {
         int* next_toks = (int*)xcalloc((size_t)branches, sizeof(int));
         float* lps = (float*)xcalloc((size_t)branches, sizeof(float));
 
+        uint8_t* in_think = (uint8_t*)xcalloc((size_t)branches, sizeof(uint8_t));
+        int* think_cnt = (int*)xcalloc((size_t)branches, sizeof(int));
+        uint8_t init_t = detect_prompt_in_think(prompt_toks, P, first_tok);
         for (int b = 0; b < branches; ++b) {
             temps[b] = (b == 0) ? 0.0f : (base_temp > 0.0f ? base_temp * (0.45f + 0.20f * b) : 0.0f);
             seeds[b] = 100003ULL + (uint64_t)b * 7919ULL;
@@ -8577,6 +8750,8 @@ struct Qwen4RooflineEngine {
             sum_lp[b] = first_lp;
             cur[b] = first_tok;
             active[b] = 1;
+            in_think[b] = init_t;
+            think_cnt[b] = 0;
         }
 
         double td0 = now_sec();
@@ -8601,6 +8776,7 @@ struct Qwen4RooflineEngine {
                     ++b0_fed;
                     live_len = P + b0_fed;
                     int nt = next_toks[0];
+                    apply_soft_think_cap(nt, in_think[0], think_cnt[0], soft_think_cap);
                     int gn = gen_len[0];
                     gen_buf[gn++] = nt;
                     gen_len[0] = gn;
@@ -8716,6 +8892,8 @@ struct Qwen4RooflineEngine {
                 int n_fed = 0;
                 for (int j = 0; j < n_emit && gen_len[0] < max_tokens; ++j) {
                     int nt = emit_toks[j];
+                    int orig_nt = nt;
+                    apply_soft_think_cap(nt, in_think[0], think_cnt[0], soft_think_cap);
                     int gn = gen_len[0];
                     gen_buf[gn++] = nt;
                     gen_len[0] = gn;
@@ -8723,6 +8901,7 @@ struct Qwen4RooflineEngine {
                     last_b0_lp = emit_lps[j];
                     cur[0] = nt;
                     ++n_fed;
+                    if (nt != orig_nt) { break; }
                     if (nt == Q4_EOS_ID || nt == 248046) { active[0] = 0; break; }
                     if (gn >= 28) {
                         bool rep1 = true;
@@ -8756,6 +8935,7 @@ struct Qwen4RooflineEngine {
                 for (int b = 0; b < branches; ++b) {
                     if (!active[b]) continue;
                     int nt = next_toks[b];
+                    apply_soft_think_cap(nt, in_think[b], think_cnt[b], soft_think_cap);
                     int* gb = gen_buf + b * max_tokens;
                     int gn = gen_len[b];
                     gb[gn++] = nt;
@@ -8789,6 +8969,7 @@ struct Qwen4RooflineEngine {
         emit_run_json(P, best_lcp, branches, max_tokens, tp1 - tp0, td1 - td0,
                       temps, gen_buf, gen_len, sum_lp);
 
+        free(in_think); free(think_cnt);
         free(temps); free(seeds); free(gen_buf); free(gen_len);
         free(sum_lp); free(cur); free(active); free(next_toks); free(lps);
     }
@@ -8865,6 +9046,9 @@ struct Qwen4RooflineEngine {
         int* next_toks = (int*)xcalloc((size_t)B_target, sizeof(int));
         float* lps = (float*)xcalloc((size_t)B_target, sizeof(float));
 
+        uint8_t* et_in_think = (uint8_t*)xcalloc((size_t)B_target, sizeof(uint8_t));
+        int* et_think_cnt = (int*)xcalloc((size_t)B_target, sizeof(int));
+        et_in_think[0] = detect_prompt_in_think(prompt_toks, P, first_tok);
         for (int b = 0; b < B_target; ++b) {
             temps[b] = (b == 0) ? 0.0f : (base_temp > 0.0f ? base_temp * (0.45f + 0.20f * b) : 0.35f);
             seeds[b] = 100003ULL + (uint64_t)b * 7919ULL;
@@ -8911,9 +9095,12 @@ struct Qwen4RooflineEngine {
                         gen_len[b] = gn0;
                         sum_lp[b] = sum_lp[0];
                         active[b] = 1;
+                        et_in_think[b] = et_in_think[0];
+                        et_think_cnt[b] = et_think_cnt[0];
                     }
                     for (int b = 0; b < B_target; ++b) {
                         int nt = h_ent.top4_tok[b];
+                        apply_soft_think_cap(nt, et_in_think[b], et_think_cnt[b], soft_think_cap);
                         float lp = h_ent.top4_lp[b];
                         int* gb = gen_buf + b * max_tokens;
                         gb[gen_len[b]++] = nt;
@@ -8930,6 +9117,7 @@ struct Qwen4RooflineEngine {
                 }
                 quiet_steps++;
                 int nt = next_toks[0];
+                apply_soft_think_cap(nt, et_in_think[0], et_think_cnt[0], soft_think_cap);
                 gen_buf[gen_len[0]++] = nt;
                 sum_lp[0] += lps[0];
                 cur[0] = nt;
@@ -8940,6 +9128,7 @@ struct Qwen4RooflineEngine {
                 for (int b = 0; b < B_target; ++b) {
                     if (!active[b]) continue;
                     int nt = next_toks[b];
+                    apply_soft_think_cap(nt, et_in_think[b], et_think_cnt[b], soft_think_cap);
                     int* gb = gen_buf + b * max_tokens;
                     int gn = gen_len[b];
                     gb[gn++] = nt;
@@ -8987,6 +9176,7 @@ struct Qwen4RooflineEngine {
         printf("]}\n");
         fflush(stdout);
 
+        free(et_in_think); free(et_think_cnt);
         free(temps); free(seeds); free(gen_buf); free(gen_len);
         free(sum_lp); free(cur); free(active); free(next_toks); free(lps);
     }
@@ -9101,12 +9291,96 @@ struct Qwen4RooflineEngine {
         int* next_toks = (int*)xcalloc((size_t)B, sizeof(int));
         float* lps = (float*)xcalloc((size_t)B, sizeof(float));
 
+        /* Wave X1: Incremental multi-turn N5 KV/DeltaNet/PLE prefix reuse across B tasks!
+         * Match each task to its longest exact saved N5 turn-boundary prefix (`lcp == seq_len < P`),
+         * prefill ONLY the newly appended delta tokens, and update its turn-boundary N5 snapshot in-place! */
+        int* matched_slot = (int*)xcalloc((size_t)B, sizeof(int));
+        int* matched_lcp  = (int*)xcalloc((size_t)B, sizeof(int));
+        uint8_t slot_claimed[N5_TOTAL_SLOTS];
+        memset(slot_claimed, 0, sizeof(slot_claimed));
+        for (int b = 0; b < B; ++b) {
+            int best_s = -1;
+            int best_l = 0;
+            if (n4_prefix_cache_enabled) {
+                for (int s = 0; s < N5_TOTAL_SLOTS; ++s) {
+                    if (!n5_slots[s].valid || n5_slots[s].seq_len <= 0 || n5_slots[s].seq_len >= task_lens[b]) continue;
+                    if (!n5_slots[s].prompt_ids || n5_slots[s].prompt_cap < n5_slots[s].seq_len) continue;
+                    int lcp = compute_lcp(n5_slots[s].prompt_ids, n5_slots[s].seq_len, task_prompts[b], task_lens[b]);
+                    if (lcp == n5_slots[s].seq_len && lcp > best_l) {
+                        best_l = lcp;
+                        best_s = s;
+                    }
+                }
+            }
+            matched_slot[b] = best_s;
+            matched_lcp[b]  = best_l;
+            if (best_s >= 0) slot_claimed[best_s] = 1;
+        }
+
+        uint64_t prefix_tokens_skipped = 0ULL;
+        uint64_t delta_tokens_prefilled = 0ULL;
+        int prefix_slot_hits = 0;
+
         /* Prefill tasks in reverse order (B-1 down to 0) into disjoint KV/DeltaNet/PLE slots! */
         double tp0 = now_sec();
         for (int b = B - 1; b >= 0; --b) {
-            reset_branch0_only();
+            int best_s = matched_slot[b];
+            int best_l = matched_lcp[b];
+            if (best_s >= 0) {
+                restore_n5_slot(best_s, NULL, false);
+                ++prefix_slot_hits;
+            } else {
+                reset_branch0_only();
+                best_l = 0;
+            }
+            /* Wave X1 Zero-Double-Pass N5 Snapshot:
+             * When prompt ends with `<|im_start|>assistant\n` (enable_thinking=true), the ENTIRE prompt
+             * `task_lens[b]` is an exact immutable prefix of Turn k+1 -> ONE single prefill pass + save at task_lens[b]!
+             * Only when prompt ends with `</think>\n` (enable_thinking=false, token 248069) do we snap
+             * right before `<think>` (and only if delta >= 128 so we never pay a second MoE sweep on tiny deltas). */
+            bool ends_with_empty_think = false;
+            for (int k = i_max(0, task_lens[b] - 4); k < task_lens[b]; ++k) {
+                if (task_prompts[b][k] == 248069) { ends_with_empty_think = true; break; }
+            }
+            int p_snap = task_lens[b];
+            if (ends_with_empty_think) {
+                for (int k = task_lens[b] - 1; k >= i_max(1, task_lens[b] - 16); --k) {
+                    if (task_prompts[b][k] == 248046) {
+                        p_snap = (k + 1 < task_lens[b] && task_prompts[b][k + 1] == 198) ? (k + 2) : (k + 1);
+                        break;
+                    }
+                }
+            }
+            auto pick_auto_slot = [&](int cur_best) -> int {
+                if (cur_best >= N5_USER_SLOTS) return cur_best;
+                for (int tries = 0; tries < N5_AUTO_SLOTS; ++tries) {
+                    int cand_s = N5_USER_SLOTS + ((n5_auto_cursor + tries) % N5_AUTO_SLOTS);
+                    if (!slot_claimed[cand_s]) {
+                        n5_auto_cursor = (n5_auto_cursor + tries + 1) % N5_AUTO_SLOTS;
+                        return cand_s;
+                    }
+                }
+                int s_fb = N5_USER_SLOTS + (n5_auto_cursor % N5_AUTO_SLOTS);
+                n5_auto_cursor = (n5_auto_cursor + 1) % N5_AUTO_SLOTS;
+                return s_fb;
+            };
             int f_tok = 0; float f_lp = 0.0f;
-            forward_prefill_range(task_prompts[b], task_lens[b], 0, true, f_tok, f_lp);
+            if (n4_prefix_cache_enabled && p_snap < task_lens[b] && (p_snap - best_l) >= 128) {
+                forward_prefill_range(task_prompts[b] + best_l, p_snap - best_l, best_l, false, f_tok, f_lp);
+                int save_s = pick_auto_slot(best_s);
+                slot_claimed[save_s] = 1;
+                save_n5_slot(save_s, task_prompts[b], p_snap);
+                forward_prefill_range(task_prompts[b] + p_snap, task_lens[b] - p_snap, p_snap, true, f_tok, f_lp);
+            } else {
+                forward_prefill_range(task_prompts[b] + best_l, task_lens[b] - best_l, best_l, true, f_tok, f_lp);
+                if (n4_prefix_cache_enabled && p_snap == task_lens[b] && task_lens[b] > best_l) {
+                    int save_s = pick_auto_slot(best_s);
+                    slot_claimed[save_s] = 1;
+                    save_n5_slot(save_s, task_prompts[b], task_lens[b]);
+                }
+            }
+            prefix_tokens_skipped  += (uint64_t)best_l;
+            delta_tokens_prefilled += (uint64_t)(task_lens[b] - best_l);
             if (b > 0) copy_branch0_to_slot(b, task_lens[b]);
             temps[b] = base_temp;
             seeds[b] = 200003ULL + (uint64_t)b * 7919ULL;
@@ -9117,6 +9391,8 @@ struct Qwen4RooflineEngine {
             pos_b[b] = task_lens[b];
             active[b] = (f_tok == Q4_EOS_ID || f_tok == 248046) ? 0 : 1;
         }
+        free(matched_slot);
+        free(matched_lcp);
         if (d_ple_conv_hist) {
             CUDA_CHECK(cudaMemcpyAsync(d_ple_conv_hist, h_ple_conv_hist, (size_t)B * 9u * Q4_HC_DIM * sizeof(float), cudaMemcpyHostToDevice, stream));
             ple_hist_dirty_gpu = false;
@@ -9144,7 +9420,7 @@ struct Qwen4RooflineEngine {
         }
 
         uint64_t compacted_dead_slots = 0ULL;
-        const int kSoftThinkCap = 256;
+        const int kSoftThinkCap = soft_think_cap;
         double td0 = now_sec();
         for (int step = 1; step < max_tokens; ++step) {
             int active_B = 0;
@@ -9165,15 +9441,7 @@ struct Qwen4RooflineEngine {
             for (int i = 0; i < active_B; ++i) {
                 int b = act_map[i];
                 int nt = next_toks[i];
-                if (nt == 248068) { in_think[b] = 1; think_cnt[b] = 0; }
-                else if (nt == 248069) { in_think[b] = 0; }
-                else if (in_think[b]) {
-                    think_cnt[b] += 1;
-                    if (think_cnt[b] >= kSoftThinkCap) {
-                        nt = 248069;
-                        in_think[b] = 0;
-                    }
-                }
+                apply_soft_think_cap(nt, in_think[b], think_cnt[b], kSoftThinkCap);
                 int* gb = gen_buf + (size_t)b * (size_t)max_tokens;
                 int gn = gen_len[b];
                 gb[gn++] = nt;
@@ -9200,9 +9468,12 @@ struct Qwen4RooflineEngine {
         for (int b = 0; b < B; ++b) total_gen += gen_len[b];
         printf("{\"engine\":\"qwen4-35b-a3b-softspace-multi-task\",\"multi_task\":true,\"branches\":%d,"
                "\"expert_quant\":\"%s\",\"prefill_s\":%.3f,\"decode_s\":%.3f,\"total_gen_tokens\":%d,"
+               "\"prefix_tokens_skipped\":%llu,\"delta_tokens_prefilled\":%llu,\"prefix_slot_hits\":%d,"
                "\"compacted_dead_slots\":%llu,\"agg_tok_s\":%.3f,\"pcie_logits_bytes\":0,\"outputs\":[",
                B, use_expert_q2lm ? "q2lm" : (use_q4 ? "q4_0" : "q8"),
-               tp1 - tp0, td1 - td0, total_gen, (unsigned long long)compacted_dead_slots,
+               tp1 - tp0, td1 - td0, total_gen,
+               (unsigned long long)prefix_tokens_skipped, (unsigned long long)delta_tokens_prefilled,
+               prefix_slot_hits, (unsigned long long)compacted_dead_slots,
                (td1 - td0 > 0.0) ? (total_gen / (td1 - td0)) : 0.0);
         for (int b = 0; b < B; ++b) {
             if (b > 0) printf(",");
@@ -9285,6 +9556,8 @@ int main(int argc, char** argv) {
     bool nvme_stream = false;
     bool kv_d4 = false;
     bool funnel_lm = true;
+    bool dual_quant = false;
+    int think_cap = 256;
     int spec_draft_k = 0;
     KvMode kv_mode = KV_MODE_Q8;
     bool kv_explicit = false;
@@ -9308,6 +9581,8 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--kv-bf16") == 0) { kv_mode = KV_MODE_BF16; kv_explicit = true; }
         else if (strcmp(a, "--lm-head-exact") == 0) { funnel_lm = false; }
         else if (strcmp(a, "--lm-head-funnel") == 0) { funnel_lm = true; }
+        else if (strcmp(a, "--dual-quant") == 0) { dual_quant = true; }
+        else if (strcmp(a, "--think-cap") == 0 && i + 1 < argc) think_cap = atoi(argv[++i]);
         else if (strcmp(a, "--spec-draft") == 0 && i + 1 < argc) spec_draft_k = atoi(argv[++i]);
         else if (strcmp(a, "--prefill-chunk") == 0 && i + 1 < argc) prefill_chunk = atoi(argv[++i]);
         else if (strcmp(a, "--vram-cache-mb") == 0 && i + 1 < argc) vram_cache_mb = atoi(argv[++i]);
@@ -9335,7 +9610,7 @@ int main(int argc, char** argv) {
     }
 
     Qwen4RooflineEngine* eng = (Qwen4RooflineEngine*)xmalloc(sizeof(Qwen4RooflineEngine));
-    eng->init(model_dir, pack_file, q4_pack_file, branches, max_prefill, max_seq, expert_q4, kv_mode, prefill_chunk, vram_cache_mb, kv_d4, expert_d4, spec_draft_k, funnel_lm, expert_q2lm, q2lm_pack_file, cpu_cold, nvme_stream);
+    eng->init(model_dir, pack_file, q4_pack_file, branches, max_prefill, max_seq, expert_q4, kv_mode, prefill_chunk, vram_cache_mb, kv_d4, expert_d4, spec_draft_k, funnel_lm, expert_q2lm, q2lm_pack_file, cpu_cold, nvme_stream, dual_quant, think_cap);
 
     if (mode == 2) {
         int* toks = NULL;
@@ -9380,6 +9655,24 @@ int main(int argc, char** argv) {
         }
         if (line_len == 0) continue;
         if (strcmp(line, "QUIT") == 0) break;
+        if (strncmp(line, "SET_EXPERT_QUANT ", 17) == 0) {
+            const char* qarg = line + 17;
+            bool want_q4 = (strcmp(qarg, "q4") == 0 || strcmp(qarg, "q4_0") == 0);
+            bool want_q8 = (strcmp(qarg, "q8") == 0);
+            if (!want_q4 && !want_q8) {
+                printf("{\"ok\":false,\"error\":\"expected SET_EXPERT_QUANT q4|q8\"}\n");
+                fflush(stdout);
+                continue;
+            }
+            double sw_ms = 0.0;
+            bool ok = eng->switch_expert_quant(want_q4, &sw_ms);
+            printf("{\"ok\":%s,\"action\":\"SET_EXPERT_QUANT\",\"expert_quant\":\"%s\","
+                   "\"switch_ms\":%.3f,\"vram_cache_slots\":%d,\"dual_quant_ready\":%s}\n",
+                   ok ? "true" : "false", eng->use_q4 ? "q4_0" : "q8", sw_ms,
+                   eng->vram_lru.num_slots, (eng->has_q4_slabs && eng->has_q8_slabs) ? "true" : "false");
+            fflush(stdout);
+            continue;
+        }
         if (strncmp(line, "MOUNT_N2_MLORA ", 15) == 0) {
             bool ok = eng->mlora_tier1.mount_from_file(line + 15, eng->stream);
             printf("{\"ok\":%s,\"action\":\"MOUNT_N2_MLORA\",\"hot_swap_ms\":%.4f,"

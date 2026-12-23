@@ -1,0 +1,32 @@
+{
+  "wave": "X1-delta-prefill",
+  "status": "PASS",
+  "turn1_prefill_s": 21.532,
+  "turn2_prefill_s": 2.016,
+  "turn2_prefix_slot_hits": 4,
+  "turn2_prefix_tokens_skipped": 5742,
+  "turn3_incremental_prefill_s": 1.527,
+  "turn3_cold_prefill_s": 17.412,
+  "turn3_prefill_speedup": 11.403,
+  "turn3_prefix_slot_hits": 4,
+  "turn3_prefix_tokens_skipped": 5866,
+  "turn3_delta_tokens_prefilled": 116,
+  "turn3_prefix_skip_ratio": 0.9806,
+  "nc_mutate_mid_safe_fallback": true,
+  "nc_mutate_mid_skipped": 0,
+  "nc_mutate_mid_hits": 0,
+  "exact_prefix8_parity_tasks": 2,
+  "engine_vram_gib": 5.168,
+  "turn3_inc_previews": [
+    "<think>The user wants a final concise one-line solution for `parse_kv(line)`",
+    "<think>The user wants a final concise one-line solution in Go: strip weak E",
+    "<think>The user wants a final concise one-line solution for a Rust task: safe",
+    "<think>The user wants a final concise one-line solution for Task 3 (C"
+  ],
+  "turn3_cold_previews": [
+    "<think>The user wants a concise one-line Python solution for `parse_kv(line)`",
+    "<think>The user wants a Go function that strips the weak ETag prefix \"W",
+    "<think>The user wants a final concise one-line solution in Rust for safe 6",
+    "<think>The user wants a final concise one-line solution for Task 3 (C"
+  ]
+}
