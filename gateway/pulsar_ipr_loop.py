@@ -303,7 +303,7 @@ def extract_tool_calls_strict(raw_text: str, allowed_tools: set[str] | None = No
     }
 
 
-def _check_balanced_delims(code: str) -> tuple[bool, str]:
+def _check_balanced_delims(code: str, *, is_rust: bool = False) -> tuple[bool, str]:
     """String- and line-comment-aware brace/paren/bracket balance check for JS/TS/Go/Rust/C."""
     stack: list[str] = []
     pairs = {")": "(", "]": "[", "}": "{"}
@@ -345,6 +345,16 @@ def _check_balanced_delims(code: str) -> tuple[bool, str]:
             in_block_comment = True
             i += 2
             continue
+        if is_rust and ch == "'":
+            # Distinguish Rust char literals ('a', '\n') from lifetimes ('a, 'static)
+            if i + 2 < n and code[i + 1] != "\\" and code[i + 2] == "'":
+                i += 3
+                continue
+            if i + 3 < n and code[i + 1] == "\\" and code[i + 3] == "'":
+                i += 4
+                continue
+            i += 1
+            continue
         if ch in ('"', "'", "`"):
             in_str = ch
             i += 1
@@ -365,13 +375,100 @@ def _check_balanced_delims(code: str) -> tuple[bool, str]:
     return True, "ok"
 
 
+def is_readonly_bash(cmd: str) -> bool:
+    """Return True if a bash command is strictly read-only inspection (not a file mutation)."""
+    s = cmd.strip()
+    if not s:
+        return True
+    mutating_tokens = (
+        ">",
+        "tee ",
+        "sed -i",
+        "perl -i",
+        "cp ",
+        "mv ",
+        "rm ",
+        "mkdir ",
+        "touch ",
+        "ln ",
+        "chmod ",
+        "tar ",
+        "ar ",
+        "git add",
+        "git commit",
+        "git merge",
+        "git checkout",
+        "git revert",
+        "git reset",
+        "git stash",
+        "patch ",
+        "gcc ",
+        "clang ",
+        "make",
+        "rustc ",
+        "cargo ",
+        "go build",
+        "go test",
+        "python3 ",
+        "python ",
+        "node ",
+        "pytest",
+    )
+    for tok in mutating_tokens:
+        if tok in s:
+            return False
+    first = s.split()[0]
+    ro_bins = {
+        "ls",
+        "cat",
+        "head",
+        "tail",
+        "find",
+        "grep",
+        "rg",
+        "wc",
+        "file",
+        "stat",
+        "pwd",
+        "nl",
+        "less",
+        "more",
+        "tree",
+        "which",
+        "readlink",
+        "echo",
+        "printf",
+    }
+    if first in ro_bins:
+        return True
+    if first == "git":
+        parts = s.split()
+        if len(parts) >= 2 and parts[1] in ("status", "log", "diff", "branch", "show", "rev-parse"):
+            return True
+    return False
+
+
 def preflight_verify_tool_call(name: str, args: dict[str, Any]) -> tuple[bool, str]:
     """Zero-token, zero-side-effect silicon pre-flight syntax & safety gate."""
-    if name == "read_file":
+    if name in ("read_file", "read"):
         p = str(args.get("path", "")).strip()
         return (bool(p) and ".." not in p.split("/")), ("ok" if p else "empty path")
 
-    if name == "write_file":
+    if name in ("edit_file", "edit"):
+        rel = str(args.get("path", "")).strip()
+        old_t = args.get("old_text") if "old_text" in args else args.get("oldText")
+        new_t = args.get("new_text") if "new_text" in args else args.get("newText")
+        if not rel or ".." in rel.split("/"):
+            return False, "invalid edit path"
+        if not isinstance(old_t, str) or not old_t:
+            return False, "empty edit old_text"
+        if not isinstance(new_t, str):
+            return False, "missing edit new_text"
+        if old_t == new_t:
+            return False, "noop_edit_identical"
+        return True, "edit_args_ok"
+
+    if name in ("write_file", "write"):
         rel = str(args.get("path", "")).strip()
         content = args.get("content")
         if not rel or not isinstance(content, str) or not content.strip():
@@ -398,7 +495,7 @@ def preflight_verify_tool_call(name: str, args: dict[str, Any]) -> tuple[bool, s
             except Exception:
                 return True, "sh_skip"
         if any(low.endswith(ext) for ext in (".js", ".mjs", ".ts", ".go", ".rs", ".c", ".h")):
-            return _check_balanced_delims(content)
+            return _check_balanced_delims(content, is_rust=low.endswith(".rs"))
         return True, "text_ok"
 
     if name == "bash":
@@ -416,7 +513,7 @@ def preflight_verify_tool_call(name: str, args: dict[str, Any]) -> tuple[bool, s
             pass
         return True, "bash_ok"
 
-    # Generic OpenAI tool fallback (e.g. Pi's edit/grep/find/ls tools)
+    # Generic OpenAI tool fallback (e.g. Pi's grep/find/ls tools)
     return isinstance(args, dict) and len(args) >= 1, "generic_ok"
 
 
@@ -438,7 +535,8 @@ def canonical_action_digest64(parsed: dict[str, Any]) -> int:
 
 
 def analyze_session_ledger_and_brent(messages: list[dict[str, Any]]) -> dict[str, Any]:
-    """O(1) ContextVaultO1 working-memory extraction + S17 Brent cycle detection (p = 1..6)."""
+    """O(1) ContextVaultO1 working-memory extraction + S17 Brent cycle detection (p = 1..6)
+    + Wave Z1 Premature-Stop Guard (has_mutated & verified_after_mutation)."""
     past_actions: list[str] = []
     failed_actions: set[str] = set()
     read_files: list[str] = []
@@ -447,6 +545,8 @@ def analyze_session_ledger_and_brent(messages: list[dict[str, Any]]) -> dict[str
     last_tool_had_err = False
     last_tool_passed = False
     edited_since_test = False
+    has_mutated = False
+    verified_after_mutation = False
     turn_idx = 0
 
     for i, msg in enumerate(messages):
@@ -473,18 +573,39 @@ def analyze_session_ledger_and_brent(messages: list[dict[str, Any]]) -> dict[str
                 next_out = str(messages[i + 1].get("content") or "")
             had_err = ("exit=" in next_out and "exit=0" not in next_out) or ("ERROR:" in next_out) or ("FAIL" in next_out)
             last_tool_had_err = had_err
-            used_bash = any(tc["function"]["name"] == "bash" for tc in tcalls)
-            used_write = any(tc["function"]["name"] in ("write_file", "edit_file") for tc in tcalls)
-            if used_write:
+            bash_cmds = [
+                str(tc.get("_args_dict", {}).get("command", ""))
+                for tc in tcalls
+                if tc["function"]["name"] == "bash"
+            ]
+            used_bash = bool(bash_cmds)
+            used_mut_bash = any(not is_readonly_bash(c) for c in bash_cmds)
+            used_write = any(tc["function"]["name"] in ("write_file", "edit_file", "write", "edit") for tc in tcalls)
+
+            if used_write and not had_err:
+                has_mutated = True
                 edited_since_test = True
+                verified_after_mutation = False
                 last_tool_passed = False
-            elif used_bash and next_out and not had_err:
-                # Only allow clean stopping after a bash execution/check succeeded (NOT after read_file alone!)
-                last_tool_passed = True
-                edited_since_test = False
+            if used_bash and next_out and not had_err:
+                if used_mut_bash:
+                    has_mutated = True
+                    # A passing bash command that ran tests/build or verified output counts as verification
+                    verified_after_mutation = True
+                    edited_since_test = False
+                    last_tool_passed = True
+                elif has_mutated:
+                    # Read-only check AFTER a mutation (e.g. cat/diff/git status) verifies post-edit state
+                    verified_after_mutation = True
+                    edited_since_test = False
+                    last_tool_passed = True
+                else:
+                    # Pure read-only bash BEFORE any mutation (ls / cat) does NOT satisfy stop guard!
+                    last_tool_passed = False
             if had_err:
                 last_tool_err = next_out.strip().splitlines()[-1][:160] if next_out.strip() else "nonzero exit"
                 last_tool_passed = False
+                verified_after_mutation = False
 
             for tc in tcalls:
                 fname = tc["function"]["name"]
@@ -493,11 +614,11 @@ def analyze_session_ledger_and_brent(messages: list[dict[str, Any]]) -> dict[str
                 past_actions.append(sig)
                 if had_err:
                     failed_actions.add(sig)
-                if fname == "read_file" and "path" in ad:
+                if fname in ("read_file", "read") and "path" in ad:
                     p = str(ad["path"])
                     if p not in read_files:
                         read_files.append(p)
-                elif fname == "write_file" and "path" in ad:
+                elif fname in ("write_file", "edit_file", "write", "edit") and "path" in ad:
                     p = str(ad["path"])
                     if p not in written_files:
                         written_files.append(p)
@@ -510,12 +631,22 @@ def analyze_session_ledger_and_brent(messages: list[dict[str, Any]]) -> dict[str
             brent_cycle_period = p
             break
 
+    can_conclude = bool(
+        turn_idx > 0
+        and has_mutated
+        and verified_after_mutation
+        and (not edited_since_test)
+        and (not last_tool_had_err)
+    )
+
     notes: list[str] = []
     if read_files:
         notes.append(f"Already read: {', '.join(read_files[-6:])} (do not re-read unchanged files).")
     if written_files:
         notes.append(f"Already modified: {', '.join(written_files[-6:])}.")
-    if edited_since_test:
+    if not has_mutated and turn_idx > 0:
+        notes.append("No files modified yet; apply the required fix using edit_file, write_file, or bash now.")
+    elif edited_since_test:
         notes.append("You modified files; run the verification/test command now via bash to confirm PASS.")
     if brent_cycle_period > 0:
         notes.append(
@@ -535,11 +666,32 @@ def analyze_session_ledger_and_brent(messages: list[dict[str, Any]]) -> dict[str
         "written_files": written_files,
         "brent_cycle_period": brent_cycle_period,
         "edited_since_test": edited_since_test,
+        "has_mutated": has_mutated,
+        "verified_after_mutation": verified_after_mutation,
+        "can_conclude": can_conclude,
         "last_tool_had_err": last_tool_had_err,
-        "last_tool_passed": last_tool_passed,
+        "last_tool_passed": can_conclude,
         "already_audited": already_audited,
         "ledger_text": " ".join(notes),
     }
+
+
+def should_fork_turn(ledger: dict[str, Any]) -> bool:
+    """Wave Z3 Selective Entropy Forking Gate:
+    Run fast B=1 on initial inspection (turn 0) and on post-edit test invocations,
+    reserving GPU RUN_ENTROPY_TREE B=4 strictly for diagnosis, patching, and error recovery."""
+    turn_idx = int(ledger.get("turn_idx", 0))
+    if turn_idx == 0:
+        return False
+    if ledger.get("last_tool_had_err"):
+        return True
+    if ledger.get("edited_since_test"):
+        # Just edited a file and need to invoke bash test command -> B=1 fast path
+        return False
+    if not ledger.get("has_mutated"):
+        # Read files already, now synthesizing the actual fix -> high-leverage fork!
+        return True
+    return False
 
 
 def score_candidate_branch(
@@ -550,8 +702,10 @@ def score_candidate_branch(
     turn_idx: int,
     last_tool_passed: bool,
     mean_logp: float,
+    can_conclude: bool | None = None,
 ) -> dict[str, Any]:
     """Score one branch strictly with deterministic zero-token silicon checks."""
+    allow_stop = last_tool_passed if can_conclude is None else bool(can_conclude)
     parsed = extract_tool_calls_strict(raw_text, allowed_tools=allowed_tools)
     calls = parsed["tool_calls"]
     cjk = len(CJK_RE.findall(raw_text))
@@ -584,21 +738,21 @@ def score_candidate_branch(
                 else:
                     score += 15
     else:
-        # No tool call emitted: valid once a tool has succeeded and no unverified edit is pending
+        # Wave Z1 Premature-Stop Guard: prose stop allowed ONLY after mutation + post-edit verify!
         has_answer = bool(str(parsed.get("content", "")).strip())
-        if turn_idx == 0 or not last_tool_passed or not has_answer:
+        if turn_idx == 0 or not allow_stop or not has_answer:
             preflight_ok = False
-            score -= 60
-            reasons.append("missing_tool_call_before_verify")
+            score -= 90
+            reasons.append("premature_stop_unverified")
         else:
             score += 30
-            reasons.append("final_summary_after_tool")
+            reasons.append("final_summary_after_verify")
 
     # Small log-prob tie-breaker (clamped to [-10, +10] so correctness dominates)
     lp_bonus = max(-10, min(10, int(round(mean_logp * 4.0))))
     score += lp_bonus
 
-    valid = bool(preflight_ok and cjk == 0 and (bool(calls) or (turn_idx > 0 and last_tool_passed)))
+    valid = bool(preflight_ok and cjk == 0 and (bool(calls) or (turn_idx > 0 and allow_stop)))
     return {
         "raw_text": raw_text,
         "parsed": parsed,
@@ -691,17 +845,28 @@ def build_breaker_critique_messages(
     return out
 
 
-def build_tool_recovery_messages(base_messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def build_tool_recovery_messages(
+    base_messages: list[dict[str, Any]],
+    ledger: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     out = [dict(m) for m in base_messages]
-    out.append(
-        {
-            "role": "user",
-            "content": (
-                "You did not emit a valid tool call. Do NOT reply with prose only. "
-                "Emit a single valid tool call now to inspect files, apply the fix, or run verification."
-            ),
-        }
-    )
+    if ledger is not None and not ledger.get("has_mutated"):
+        prompt = (
+            "You have only inspected the workspace and have NOT applied any fix yet. "
+            "Do NOT stop with prose. Emit a valid edit_file, write_file, or bash tool call now "
+            "to implement the required fix."
+        )
+    elif ledger is not None and (ledger.get("edited_since_test") or not ledger.get("verified_after_mutation")):
+        prompt = (
+            "You modified workspace files but have NOT verified them yet. "
+            "Do NOT stop with prose. Emit a bash tool call now to run the compile/test verification."
+        )
+    else:
+        prompt = (
+            "You did not emit a valid tool call. Do NOT reply with prose only. "
+            "Emit a single valid tool call now to inspect files, apply the fix, or run verification."
+        )
+    out.append({"role": "user", "content": prompt})
     return out
 
 
@@ -732,6 +897,8 @@ def summarize_candidate_hint(cand: dict[str, Any]) -> str:
     ad = tc.get("_args_dict", {})
     if fn == "bash":
         return f"bash({str(ad.get('command', ''))[:140]})"
-    if fn == "write_file":
-        return f"write_file({ad.get('path', '')}, {len(str(ad.get('content', '')))} bytes)"
+    if fn in ("write_file", "write"):
+        return f"{fn}({ad.get('path', '')}, {len(str(ad.get('content', '')))} bytes)"
+    if fn in ("edit_file", "edit"):
+        return f"{fn}({ad.get('path', '')})"
     return f"{fn}({json.dumps(ad, ensure_ascii=False)[:120]})"

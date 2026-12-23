@@ -9,7 +9,13 @@
     "rust_good_passed": true,
     "c_werror_caught": true,
     "c_good_passed": true,
-    "path_traversal_blocked": true
+    "path_traversal_blocked": true,
+    "edit_file_good_passed": true,
+    "edit_file_bad_old_text_caught": true,
+    "c_multifile_test_passed": true,
+    "s1_zero_token_py_split_repaired": true,
+    "s1_zero_token_rust_shift_repaired": true,
+    "s1_unrelated_bug_nc_rejected": true
   },
-  "wall_s": 0.346
+  "wall_s": 0.899
 }

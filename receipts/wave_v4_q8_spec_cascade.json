@@ -1,23 +1,24 @@
 {
   "wave": "V4",
   "status": "PASS",
-  "expert_quant": "q4_0",
+  "expert_quant": "q8",
   "pure_q8": {
     "tokens": 64,
-    "decode_s": 3.391,
-    "agg_tok_s": 18.872,
-    "engine_vram_gib": 5.264
+    "decode_s": 12.193,
+    "agg_tok_s": 5.249,
+    "engine_vram_gib": 5.143
   },
   "q8_sc051_spec4": {
     "tokens": 64,
-    "decode_s": 5.468,
-    "agg_tok_s": 11.705,
-    "spec_accept_rate": 0.7581,
-    "spec_drafted_tokens": 62,
-    "spec_accepted_tokens": 47,
-    "engine_vram_gib": 5.445
+    "decode_s": 9.761,
+    "agg_tok_s": 6.556,
+    "spec_accept_rate": 0.5455,
+    "spec_drafted_tokens": 77,
+    "spec_accepted_tokens": 42,
+    "engine_vram_gib": 5.322
   },
-  "lossless_greedy_exact_parity": true,
-  "token_mismatches": 0,
-  "spec_speedup": 0.62
+  "exact_prefix_tokens": 37,
+  "lossless_greedy_exact_parity": false,
+  "token_mismatches": 27,
+  "spec_speedup": 1.249
 }

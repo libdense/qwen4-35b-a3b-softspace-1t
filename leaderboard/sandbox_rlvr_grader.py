@@ -66,12 +66,29 @@ PI_AGENT_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": "Surgically replace an exact substring in an existing file inside the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative file path"},
+                    "old_text": {"type": "string", "description": "Exact existing text to replace"},
+                    "new_text": {"type": "string", "description": "Replacement text"},
+                },
+                "required": ["path", "old_text", "new_text"],
+            },
+        },
+    },
 ]
 
 AGENT_SYSTEM_PROMPT = (
     "You are a precise software engineering and Linux terminal agent running in an isolated workspace. "
-    "Respond strictly in English. Inspect files using read_file or bash, apply clean fixes using "
-    "write_file or bash, and run verification tests before concluding. "
+    "Respond strictly in English. Keep any <think> reasoning brief and focused, then invoke tools. "
+    "Inspect files using read_file or bash, apply surgical fixes with edit_file (or write_file/bash), "
+    "and run verification tests via bash before concluding. "
     "Always emit valid <tool_call>{\"name\": ..., \"arguments\": {...}}</tool_call> JSON when invoking tools."
 )
 
@@ -92,29 +109,58 @@ def _safe_resolve(workdir: Path, rel: str) -> Path | None:
 
 
 def parse_tool_calls(text: str) -> list[dict[str, Any]]:
+    """Parse <tool_call> JSON/XML including parallel calls where </tool_call> is omitted."""
     calls: list[dict[str, Any]] = []
-    for m in TOOL_CALL_RE.finditer(text):
-        inner = m.group(1).strip()
-        try:
-            obj = json.loads(inner)
-            if isinstance(obj, dict) and "name" in obj:
-                args = obj.get("arguments", {})
-                if isinstance(args, str):
-                    try:
-                        args = json.loads(args)
-                    except Exception:
-                        args = {}
-                if isinstance(args, dict):
-                    calls.append({"name": str(obj["name"]), "arguments": args})
-                continue
-        except Exception:
-            pass
-        fm = XML_FUNC_RE.search(inner)
-        if fm:
-            params: dict[str, Any] = {}
-            for pm in XML_PARAM_RE.finditer(fm.group(2)):
-                params[pm.group(1).strip()] = pm.group(2).strip()
-            calls.append({"name": fm.group(1).strip(), "arguments": params})
+    decoder = json.JSONDecoder()
+    tag = "<tool_call>"
+    end_tag = "</tool_call>"
+    pos = 0
+    n = len(text)
+    while pos < n:
+        idx = text.find(tag, pos)
+        if idx == -1:
+            break
+        cur = idx + len(tag)
+        while cur < n and text[cur] in " \t\r\n":
+            cur += 1
+        consumed = False
+        if cur < n and text[cur] == "{":
+            try:
+                obj, end_idx = decoder.raw_decode(text, cur)
+                if isinstance(obj, dict) and "name" in obj:
+                    args = obj.get("arguments", {})
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except Exception:
+                            args = {}
+                    if isinstance(args, dict):
+                        calls.append({"name": str(obj["name"]), "arguments": args})
+                    cur = end_idx
+                    while cur < n and text[cur] in " \t\r\n":
+                        cur += 1
+                    if text.startswith(end_tag, cur):
+                        cur += len(end_tag)
+                    pos = cur
+                    consumed = True
+            except Exception:
+                pass
+        if not consumed:
+            nxt = text.find(tag, cur)
+            cls = text.find(end_tag, cur)
+            seg_end = n
+            if cls != -1 and (nxt == -1 or cls < nxt):
+                seg_end = cls
+            elif nxt != -1:
+                seg_end = nxt
+            inner = text[cur:seg_end]
+            fm = XML_FUNC_RE.search(inner)
+            if fm:
+                params: dict[str, Any] = {}
+                for pm in XML_PARAM_RE.finditer(fm.group(2)):
+                    params[pm.group(1).strip()] = pm.group(2).strip()
+                calls.append({"name": fm.group(1).strip(), "arguments": params})
+            pos = seg_end + (len(end_tag) if text.startswith(end_tag, seg_end) else 0)
     return calls
 
 
@@ -128,7 +174,7 @@ def execute_sandbox_tool(workdir: Path, name: str, arguments: dict[str, Any]) ->
         txt = p.read_text(encoding="utf-8", errors="replace")
         return True, txt[:8000]
 
-    if name == "write_file":
+    if name in ("write_file", "write"):
         rel = str(arguments.get("path", "")).strip()
         content = str(arguments.get("content", ""))
         p = _safe_resolve(workdir, rel)
@@ -137,6 +183,23 @@ def execute_sandbox_tool(workdir: Path, name: str, arguments: dict[str, Any]) ->
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
         return True, f"Wrote {len(content)} bytes to {rel}"
+
+    if name in ("edit_file", "edit"):
+        rel = str(arguments.get("path", "")).strip()
+        old_t = arguments.get("old_text") if "old_text" in arguments else arguments.get("oldText")
+        new_t = arguments.get("new_text") if "new_text" in arguments else arguments.get("newText")
+        p = _safe_resolve(workdir, rel)
+        if p is None or not p.exists() or not p.is_file():
+            return False, f"ERROR: file not found: {rel}"
+        if not isinstance(old_t, str) or not old_t or not isinstance(new_t, str):
+            return False, "ERROR: edit_file requires non-empty old_text and string new_text"
+        cur_txt = p.read_text(encoding="utf-8", errors="replace")
+        cnt = cur_txt.count(old_t)
+        if cnt == 0:
+            return False, f"ERROR: old_text not found in {rel}"
+        updated = cur_txt.replace(old_t, new_t, 1)
+        p.write_text(updated, encoding="utf-8")
+        return True, f"Edited {rel} ({len(cur_txt)} -> {len(updated)} bytes)"
 
     if name == "bash":
         cmd = str(arguments.get("command", "")).strip()
@@ -162,15 +225,27 @@ def execute_sandbox_tool(workdir: Path, name: str, arguments: dict[str, Any]) ->
     return False, f"ERROR: unknown tool {name}"
 
 
-def build_task_initial_context(task: dict[str, Any]) -> str:
-    """Compact workspace overview matching Pi 1.10.0 initial prompt."""
-    file_list = sorted(task.get("files", {}).keys())
+def build_task_initial_context(task: dict[str, Any], *, inline_max_bytes: int = 6144) -> str:
+    """Compact workspace overview matching Pi 1.10.0 initial prompt.
+    Wave S4: Coalesce small visible workspace files (<= 6 KiB total) on Turn 0 so the agent
+    can diagnose and patch immediately without wasting 1-2 serial read_file turns."""
+    files_map = task.get("files") or {}
+    file_list = sorted(files_map.keys())
     listing = ", ".join(file_list) if file_list else "(check workspace with bash `ls -la`)"
-    return (
-        f"Task ID: {task['id']}\n"
-        f"Workspace files: {listing}\n\n"
-        f"Objective:\n{task['prompt']}\n"
-    )
+    parts = [
+        f"Task ID: {task['id']}",
+        f"Workspace files: {listing}",
+        "",
+        f"Objective:\n{task['prompt']}",
+    ]
+    if inline_max_bytes > 0 and files_map:
+        total_b = sum(len(str(v)) for v in files_map.values())
+        if 0 < total_b <= inline_max_bytes:
+            parts.append("\nWorkspace file contents (already loaded; no need to call read_file on these):")
+            for fname in file_list:
+                body = str(files_map[fname])
+                parts.append(f"--- {fname} ---\n{body.rstrip()}\n--- end {fname} ---")
+    return "\n".join(parts) + "\n"
 
 
 def grade_single_episode(

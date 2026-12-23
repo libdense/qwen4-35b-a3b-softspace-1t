@@ -2,8 +2,8 @@
   "wave": "V2",
   "status": "PASS",
   "flat_run4": {
-    "decode_s": 18.84,
-    "agg_tok_s": 20.383,
+    "decode_s": 6.014,
+    "agg_tok_s": 63.851,
     "distinct_leaves": 3
   },
   "entropy_tree": {
@@ -12,11 +12,11 @@
     "fork_entropy": 0.5082,
     "quiet_b1_steps": 0,
     "forked_bn_steps": 95,
-    "decode_s": 18.389,
-    "agg_tok_s": 20.882,
+    "decode_s": 8.617,
+    "agg_tok_s": 44.562,
     "distinct_leaves": 4,
     "pcie_logits_bytes": 0
   },
-  "decode_wall_speedup": 1.025,
+  "decode_wall_speedup": 0.698,
   "engine_vram_gib": 5.453
 }

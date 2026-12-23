@@ -31,13 +31,13 @@ bin/qwen4_jolt_sc100m_cpu: engines/qwen4_1t/qwen4_jolt_sc100m_cpu_ref.c engines/
 
 PULSAR_CFLAGS := $(CFLAGS) -Wno-stringop-overread -Wno-stringop-overflow -Wno-maybe-uninitialized
 
-bin/libpulsar_pod.so: engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.h $(PULSAR_SRC)
+bin/libpulsar_pod.so: engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.h engines/pulsar_pod/sc_patch_mutator.c engines/pulsar_pod/sc_patch_mutator.h $(PULSAR_SRC)
 	@mkdir -p bin
-	$(CC) $(PULSAR_CFLAGS) -fPIC -shared -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/pulsar_ipr_bridge.c $(PULSAR_SRC) -o $@
+	$(CC) $(PULSAR_CFLAGS) -fPIC -shared -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/sc_patch_mutator.c $(PULSAR_SRC) -o $@
 
-bin/test_pulsar_ipr_bridge: engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.h $(PULSAR_SRC)
+bin/test_pulsar_ipr_bridge: engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.h engines/pulsar_pod/sc_patch_mutator.c engines/pulsar_pod/sc_patch_mutator.h $(PULSAR_SRC)
 	@mkdir -p bin
-	$(CC) $(PULSAR_CFLAGS) -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c $(PULSAR_SRC) -o $@
+	$(CC) $(PULSAR_CFLAGS) -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/sc_patch_mutator.c $(PULSAR_SRC) -o $@
 
 bin/qwen4_swarm_cuda: engines/qwen4_1t/qwen4_swarm_cuda.cu engines/qwen4_1t/kv_cavity_o1.cuh engines/qwen4_1t/hwm1_n2_mlora.cuh engines/qwen4_1t/qwen4_hwm1_state_table.h engines/qwen4_1t/qwen4_q2lm_kernels.cuh engines/qwen4_1t/qwen4_wmma_prefill.cuh engines/qwen4_1t/qwen4_entropy_tree.cuh bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o
 	@mkdir -p bin
@@ -56,6 +56,8 @@ lean:
 	$(LEAN) -DwarningAsError=true lean/Qwen4LeaderboardProofs.lean
 	$(LEAN) -DwarningAsError=true lean/Qwen4PulsarIprProofs.lean
 	$(LEAN) -DwarningAsError=true lean/Qwen4Zenith85Proofs.lean
+	$(LEAN) -DwarningAsError=true lean/Qwen4Zenith85V2Proofs.lean
+	$(LEAN) -DwarningAsError=true lean/Qwen4Zenith85V3Proofs.lean
 
 test: cpu cuda
 	./bin/qwen4_swarm_cuda --self-test

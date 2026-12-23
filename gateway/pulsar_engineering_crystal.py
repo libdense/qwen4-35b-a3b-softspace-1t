@@ -15,14 +15,17 @@ import hashlib
 import json
 from typing import Any
 
+from context_vault_patterns import lookup_context_vault_o1
+
 CRYSTAL_DOMAINS: dict[str, dict[str, Any]] = {
     "tool_protocol": {
         "triggers": (),
         "guidance": (
-            "Agent discipline: respond in English. When tools are available and the task is not yet "
-            "verified passing, invoke tools (read_file, write_file, bash) instead of only describing "
-            "code in prose. Read existing source and test files first, apply complete accurate fixes, "
-            "and run the test or verification command via bash before giving your final answer."
+            "Agent discipline: respond in English and keep any <think> reasoning brief (<= 100 words). "
+            "When tools are available and the task is not yet verified passing, invoke tools "
+            "(read_file, edit_file, write_file, bash) instead of stopping with prose. Read source and test "
+            "files first, prefer surgical edit_file diffs (or write_file/bash) to fix the root cause, and "
+            "always run the test or verification command via bash after your last edit before concluding."
         ),
     },
     "python": {
@@ -96,8 +99,13 @@ def select_engineering_crystal(context_text: str, *, max_domains: int = 2) -> di
     parts = [CRYSTAL_DOMAINS["tool_protocol"]["guidance"]]
     for dom in matched:
         parts.append(CRYSTAL_DOMAINS[dom]["guidance"])
+    vault_hit = lookup_context_vault_o1(context_text, max_cards=2)
+    if vault_hit["cards_text"]:
+        parts.append(vault_hit["cards_text"])
     return {
         "domains": ["tool_protocol"] + matched,
+        "vault_cards": vault_hit["card_ids"],
+        "vault_lookup_ms": vault_hit["lookup_ms"],
         "text": "\n".join(parts),
         "vault_sha256": crystal_vault_digest()[:16],
     }

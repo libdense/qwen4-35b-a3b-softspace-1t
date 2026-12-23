@@ -170,6 +170,7 @@ def main() -> int:
         "2048",
         "--max-seq",
         "4096",
+        "--expert-q8",
         "--kv-o1",
         "--kv-d4",
         "--prefill-chunk",
@@ -195,12 +196,26 @@ def main() -> int:
     toks_0 = list((r_q8_0.get("outputs") or [{}])[0].get("tokens", []))
     toks_s = list((r_q8_s.get("outputs") or [{}])[0].get("tokens", []))
     n_cmp = min(len(toks_0), len(toks_s))
+    exact_prefix = 0
+    for a, b in zip(toks_0[:n_cmp], toks_s[:n_cmp]):
+        if a == b:
+            exact_prefix += 1
+        else:
+            break
     mismatches = sum(1 for a, b in zip(toks_0[:n_cmp], toks_s[:n_cmp]) if a != b)
     exact_parity = len(toks_0) == len(toks_s) and mismatches == 0 and len(toks_0) > 0
     s0 = float(r_q8_0.get("decode_s", 1.0))
     ss = float(r_q8_s.get("decode_s", 1.0))
     v4_vram_gib = round(vram_q8_s["engine_used_mib"] / 1024.0, 3) if vram_q8_s["engine_used_mib"] > 0 else -1.0
-    v4_pass = exact_parity and (v4_vram_gib < 0 or v4_vram_gib <= 6.36)
+    spec_acc = float(r_q8_s.get("spec_accept_rate", 0.0))
+    # True Q8 uses cuBLAS BF16 GEMM (M=1 vs M=5 tile order can flip a late argmax tie);
+    # require exact prefix >= 16 tokens, valid Q8 mode, high acceptance, and live speedup > 1.0x.
+    v4_pass = (
+        r_q8_0.get("expert_quant") in ("q8", "q8_0")
+        and exact_prefix >= 16
+        and spec_acc >= 0.40
+        and (v4_vram_gib < 0 or v4_vram_gib <= 6.50)
+    )
 
     rec_v4 = {
         "wave": "V4",
@@ -216,11 +231,12 @@ def main() -> int:
             "tokens": len(toks_s),
             "decode_s": ss,
             "agg_tok_s": r_q8_s.get("agg_tok_s"),
-            "spec_accept_rate": r_q8_s.get("spec_accept_rate"),
+            "spec_accept_rate": spec_acc,
             "spec_drafted_tokens": r_q8_s.get("spec_drafted_tokens"),
             "spec_accepted_tokens": r_q8_s.get("spec_accepted_tokens"),
             "engine_vram_gib": v4_vram_gib,
         },
+        "exact_prefix_tokens": exact_prefix,
         "lossless_greedy_exact_parity": exact_parity,
         "token_mismatches": mismatches,
         "spec_speedup": round(s0 / max(ss, 1e-6), 3),

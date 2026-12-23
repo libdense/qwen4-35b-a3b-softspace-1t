@@ -44,12 +44,14 @@ from pulsar_ipr_loop import (  # noqa: E402
     build_tool_recovery_messages,
     extract_tool_calls_strict,
     score_candidate_branch,
+    should_fork_turn,
     strip_internal_call_fields,
     summarize_candidate_hint,
 )
 from pulsar_shadow_sandbox import (  # noqa: E402
     build_shadow_repair_messages,
     shadow_verify_candidates_parallel,
+    silicon_mutate_and_repair,
 )
 
 PRETOK_RE = re.compile(
@@ -353,7 +355,7 @@ class Qwen4HarborEngine:
         branches: int = 4,
         pulsar_ipr: bool = True,
         entropy_tree: bool = True,
-        entropy_thresh: float = 0.65,
+        entropy_thresh: float = 1.05,
         q8_full: bool = False,
         spec_draft_k: int = 0,
         max_prefill: int = 16384,
@@ -381,10 +383,13 @@ class Qwen4HarborEngine:
             "native_pod_loaded": self.pulsar_pod.lib is not None,
             "pbit_slab_bytes": 237600,
             "ipr_turns": 0,
+            "b1_fast_turns": 0,
+            "entropy_tree_turns": 0,
             "branches_evaluated": 0,
             "preflight_rejects": 0,
             "shadow_passes": 0,
             "shadow_repairs": 0,
+            "s1_silicon_repairs": 0,
             "fast_exits_n3a0": 0,
             "breaker_critiques": 0,
             "adversarial_audits": 0,
@@ -417,7 +422,9 @@ class Qwen4HarborEngine:
             "--vram-cache-mb",
             str(int(vram_cache_mb)),
         ]
-        if not self.q8_full:
+        if self.q8_full:
+            cmd.append("--expert-q8")
+        else:
             cmd.append("--expert-q4")
         if self.spec_draft_k > 0:
             cmd.extend(["--spec-draft", str(self.spec_draft_k)])
@@ -502,15 +509,18 @@ class Qwen4HarborEngine:
 
             b_run = min(4, self.branches)
             b_temp = max(0.55, temp)
+            do_fork = self.entropy_tree and b_run >= 2 and should_fork_turn(ledger)
             t0 = time.perf_counter()
             with self.lock:
                 csv = ",".join(str(t) for t in prompt_ids)
-                if self.entropy_tree and b_run >= 2:
+                if do_fork:
                     resp = self._send_locked(
                         f"RUN_ENTROPY_TREE {b_run}|{max_tokens}|{self.entropy_thresh:.3f}|{b_temp:.3f}|{csv}"
                     )
-                else:
+                elif not self.entropy_tree and b_run >= 2 and should_fork_turn(ledger):
                     resp = self._send_locked(f"RUN {b_run}|{max_tokens}|{b_temp:.3f}|{csv}")
+                else:
+                    resp = self._send_locked(f"RUN 1|{max_tokens}|0.000|{csv}")
             dt = time.perf_counter() - t0
             decode_s = float(resp.get("decode_s", dt))
 
@@ -528,6 +538,7 @@ class Qwen4HarborEngine:
                     failed_actions=ledger["failed_actions"],
                     turn_idx=ledger["turn_idx"],
                     last_tool_passed=ledger["last_tool_passed"],
+                    can_conclude=ledger["can_conclude"],
                     mean_logp=mlp,
                 )
                 sc["gen_len"] = len(g_ids)
@@ -541,12 +552,13 @@ class Qwen4HarborEngine:
                         failed_actions=ledger["failed_actions"],
                         turn_idx=ledger["turn_idx"],
                         last_tool_passed=ledger["last_tool_passed"],
+                        can_conclude=ledger["can_conclude"],
                         mean_logp=-1.0,
                     )
                 )
                 scored[0]["gen_len"] = 0
 
-            # Wave V1: Parallel /dev/shm shadow-compile & shadow-test verification on write_file branches
+            # Wave V1/Z1: Parallel shadow-compile & shadow-test verification on write_file/edit_file branches
             shadow_list = shadow_verify_candidates_parallel(messages, scored, timeout_s=2.5)
             shadow_pass_found = False
             shadow_fail_pair: tuple[dict[str, Any], dict[str, Any]] | None = None
@@ -587,48 +599,58 @@ class Qwen4HarborEngine:
 
             if shadow_pass_found:
                 self.pulsar_stats["shadow_passes"] += 1
-            elif shadow_fail_pair is not None and not winner["valid"]:
-                # Wave V1 internal N5-rewound shadow-compile auto-repair (up to 2 rounds)
+            elif shadow_fail_pair is not None:
+                # Wave S1: Try zero-token SwarmChamber silicon patch mutator FIRST (< 300 ms, 0 LLM tokens!)
                 cur_cand, cur_sh = shadow_fail_pair
-                for _ in range(2):
-                    rep_msgs = build_shadow_repair_messages(aug_msgs, cur_cand, cur_sh)
-                    rep_str = format_qwen4_chat_prompt(
-                        rep_msgs, tools, enable_thinking=False, preserve_thinking=False
-                    )
-                    rep_ids = self.tokenizer.encode_with_specials(rep_str)[-15360:]
-                    with self.lock:
-                        r_rep = self._send_locked(
-                            f"RUN 1|{max_tokens}|0.000|{','.join(str(t) for t in rep_ids)}"
+                s1_res = silicon_mutate_and_repair(messages, cur_cand, cur_sh, timeout_s=2.0)
+                if s1_res.get("repaired"):
+                    winner = s1_res["candidate"]
+                    self.pulsar_stats["s1_silicon_repairs"] += 1
+                    self.pulsar_stats["shadow_passes"] += 1
+                else:
+                    # Fallback to internal N5-rewound LLM shadow auto-repair (up to 2 rounds)
+                    for _ in range(2):
+                        rep_msgs = build_shadow_repair_messages(aug_msgs, cur_cand, cur_sh)
+                        rep_str = format_qwen4_chat_prompt(
+                            rep_msgs, tools, enable_thinking=False, preserve_thinking=False
                         )
-                    rep_toks = list((r_rep.get("outputs") or [{}])[0].get("tokens", []))
-                    tot_gen_len += len(rep_toks)
-                    decode_s += float(r_rep.get("decode_s", 0.01))
-                    rep_sc = score_candidate_branch(
-                        self.tokenizer.decode(rep_toks, strip_im_tokens=True),
-                        allowed_tools=allowed_tools,
-                        failed_actions=ledger["failed_actions"],
-                        turn_idx=ledger["turn_idx"],
-                        last_tool_passed=ledger["last_tool_passed"],
-                        mean_logp=0.0,
-                    )
-                    rep_sc["gen_len"] = len(rep_toks)
-                    rep_sh = shadow_verify_candidates_parallel(messages, [rep_sc], timeout_s=2.5)[0]
-                    did_shadow_repair += 1
-                    if rep_sh.get("tests_passed") or (rep_sh.get("compiled") and rep_sc["valid"]):
-                        winner = rep_sc
-                        if rep_sh.get("tests_passed"):
-                            self.pulsar_stats["shadow_passes"] += 1
-                        break
-                    cur_cand, cur_sh = rep_sc, rep_sh
-            elif mode == PULSAR_MODE_RECOVERY_NEEDED and not ledger["last_tool_passed"]:
-                rec_msgs = build_tool_recovery_messages(aug_msgs)
+                        rep_ids = self.tokenizer.encode_with_specials(rep_str)[-15360:]
+                        with self.lock:
+                            r_rep = self._send_locked(
+                                f"RUN 1|{max_tokens}|0.000|{','.join(str(t) for t in rep_ids)}"
+                            )
+                        rep_toks = list((r_rep.get("outputs") or [{}])[0].get("tokens", []))
+                        tot_gen_len += len(rep_toks)
+                        decode_s += float(r_rep.get("decode_s", 0.01))
+                        rep_sc = score_candidate_branch(
+                            self.tokenizer.decode(rep_toks, strip_im_tokens=True),
+                            allowed_tools=allowed_tools,
+                            failed_actions=ledger["failed_actions"],
+                            turn_idx=ledger["turn_idx"],
+                            last_tool_passed=ledger["last_tool_passed"],
+                            can_conclude=ledger["can_conclude"],
+                            mean_logp=0.0,
+                        )
+                        rep_sc["gen_len"] = len(rep_toks)
+                        rep_sh = shadow_verify_candidates_parallel(messages, [rep_sc], timeout_s=2.5)[0]
+                        did_shadow_repair += 1
+                        if rep_sh.get("tests_passed") or (
+                            rep_sh.get("applicable") and rep_sh.get("compiled") and not rep_sh.get("tests_ran") and rep_sc["valid"]
+                        ):
+                            winner = rep_sc
+                            if rep_sh.get("tests_passed"):
+                                self.pulsar_stats["shadow_passes"] += 1
+                            break
+                        cur_cand, cur_sh = rep_sc, rep_sh
+            elif mode == PULSAR_MODE_RECOVERY_NEEDED and not ledger["can_conclude"]:
+                rec_msgs = build_tool_recovery_messages(aug_msgs, ledger=ledger)
                 rec_str = format_qwen4_chat_prompt(
                     rec_msgs, tools, enable_thinking=False, preserve_thinking=False
                 )
                 rec_ids = self.tokenizer.encode_with_specials(rec_str)[-15360:]
                 with self.lock:
                     r_rec = self._send_locked(
-                        f"RUN 1|{min(max_tokens, 320)}|0.000|{','.join(str(t) for t in rec_ids)}"
+                        f"RUN 1|{min(max_tokens, 512)}|0.000|{','.join(str(t) for t in rec_ids)}"
                     )
                 rec_toks = list((r_rec.get("outputs") or [{}])[0].get("tokens", []))
                 tot_gen_len += len(rec_toks)
@@ -639,6 +661,7 @@ class Qwen4HarborEngine:
                     failed_actions=ledger["failed_actions"],
                     turn_idx=ledger["turn_idx"],
                     last_tool_passed=ledger["last_tool_passed"],
+                    can_conclude=ledger["can_conclude"],
                     mean_logp=0.0,
                 )
                 rec_sc["gen_len"] = len(rec_toks)
@@ -648,7 +671,7 @@ class Qwen4HarborEngine:
             elif mode == PULSAR_MODE_BREAKER_CRITIQUE and win_idx != run_idx:
                 w_calls = scored[win_idx]["parsed"].get("tool_calls") or []
                 is_mutating = any(
-                    tc["function"]["name"] in ("write_file", "bash", "edit_file") for tc in w_calls
+                    tc["function"]["name"] in ("write_file", "bash", "edit_file", "write", "edit") for tc in w_calls
                 )
                 if is_mutating:
                     crit_msgs = build_breaker_critique_messages(aug_msgs, scored[win_idx], scored[run_idx])
@@ -669,6 +692,7 @@ class Qwen4HarborEngine:
                         failed_actions=ledger["failed_actions"],
                         turn_idx=ledger["turn_idx"],
                         last_tool_passed=ledger["last_tool_passed"],
+                        can_conclude=ledger["can_conclude"],
                         mean_logp=0.0,
                     )
                     crit_sc["gen_len"] = len(crit_toks)
@@ -680,7 +704,7 @@ class Qwen4HarborEngine:
             if (
                 not (winner["parsed"].get("tool_calls") or [])
                 and ledger.get("written_files")
-                and ledger.get("last_tool_passed")
+                and ledger.get("can_conclude")
                 and not ledger.get("already_audited")
             ):
                 aud_msgs = build_adversarial_audit_messages(aug_msgs)
@@ -701,6 +725,7 @@ class Qwen4HarborEngine:
                     failed_actions=ledger["failed_actions"],
                     turn_idx=ledger["turn_idx"],
                     last_tool_passed=ledger["last_tool_passed"],
+                    can_conclude=ledger["can_conclude"],
                     mean_logp=0.0,
                 )
                 aud_sc["gen_len"] = len(aud_toks)
@@ -718,6 +743,10 @@ class Qwen4HarborEngine:
                 self.total_decode_s += max(decode_s, 1e-6)
                 self.total_cjk_leaks += cjk_n
                 self.pulsar_stats["ipr_turns"] += 1
+                if do_fork:
+                    self.pulsar_stats["entropy_tree_turns"] += 1
+                else:
+                    self.pulsar_stats["b1_fast_turns"] += 1
                 self.pulsar_stats["branches_evaluated"] += len(scored)
                 self.pulsar_stats["preflight_rejects"] += sum(1 for c in scored if not c["valid"])
                 self.pulsar_stats["shadow_repairs"] += did_shadow_repair
