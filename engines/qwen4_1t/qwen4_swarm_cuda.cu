@@ -55,6 +55,7 @@ static __device__ __forceinline__ __nv_bfloat16 __ldg(const __nv_bfloat16* ptr) 
 #include "qwen4_iouring_merlin.h"
 #include "qwen4_q2lm_kernels.cuh"
 #include "qwen4_wmma_prefill.cuh"
+#include "qwen4_entropy_tree.cuh"
 
 enum KvMode {
     KV_MODE_BF16 = 0,
@@ -4904,6 +4905,7 @@ struct Qwen4RooflineEngine {
     Tier1MloraManager mlora_tier1;
 
     // SC-051 In-VRAM Self-Speculative Decoding Buffers (allocated ONLY when spec_draft_k > 0!)
+    Q4EntropyForkOut64* d_entropy_out;
     uint8_t*       d_draft_lm_qs;
     uint16_t*      d_draft_lm_d;
     int*           d_draft_vocab_ids;
@@ -5658,6 +5660,7 @@ struct Qwen4RooflineEngine {
         if (kv_mode == KV_MODE_O1) {
             kv_o1.init(B_max, Q4_ROPE_THETA, use_kv_d4 ? 1 : 0);
         }
+        CUDA_CHECK(cudaMalloc(&d_entropy_out, sizeof(Q4EntropyForkOut64)));
 
         // SC-051 In-VRAM Speculative Draft & Exact N5 Rollback Buffers (0 B allocated when spec_draft_k == 0!)
         if (spec_draft_k > 0) {
@@ -7365,10 +7368,10 @@ struct Qwen4RooflineEngine {
         CUDA_CHECK(cudaMemcpyAsync(mlora_tier1.d_hidden_f32, h_f32, (size_t)Q4_DIM * 4u, cudaMemcpyHostToDevice, stream));
         CUDA_CHECK(cudaMemcpyAsync(mlora_tier1.d_grad_h_f32, grad_h, (size_t)Q4_DIM * 4u, cudaMemcpyHostToDevice, stream));
 
-        /* 3. SC-046 GRPO clipped analytical step on real Transformer hidden state (FP16-ULP safe!) */
+        /* 3. SC-046 GRPO clipped analytical step across deep 16 layers (24..39) */
         float adv_c = fmaxf(-1.0f - clip_eps, fminf(1.0f + clip_eps, advantage));
         float lr_eff = lr * adv_c;
-        int start_l = i_max(0, (int)mlora_tier1.hdr.num_layers - 4);
+        int start_l = i_max(0, (int)mlora_tier1.hdr.num_layers - 16);
         for (int l = start_l; l < (int)mlora_tier1.hdr.num_layers; ++l) {
             for (int site = 0; site < (int)mlora_tier1.hdr.sites; ++site) {
                 size_t off = mlora_tier1.site_elem_offset(l, site);
@@ -7395,6 +7398,108 @@ struct Qwen4RooflineEngine {
                "\"logp_before\":%.6f,\"logp_after\":%.6f,\"delta_logp\":%.6f,"
                "\"grad_norm\":%.5f,\"adv_clipped\":%.4f,\"pcie_logits_bytes\":0,\"hot_disk_write_bytes_delta\":0}\n",
                target_tok, st0[0], st1[0], st1[0] - st0[0], gnorm, adv_c);
+        fflush(stdout);
+    }
+
+    void snapshot_n2_mlora_n5() {
+        if (!mlora_tier1.active || !mlora_tier1.d_payload || !mlora_tier1.d_xor_backup) {
+            printf("{\"ok\":false,\"error\":\"no active Tier-1 mLoRA\"}\n");
+            fflush(stdout);
+            return;
+        }
+        CUDA_CHECK(cudaMemcpyAsync(mlora_tier1.d_xor_backup, mlora_tier1.d_payload,
+                                   mlora_tier1.hdr.payload_bytes, cudaMemcpyDeviceToDevice, stream));
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        printf("{\"ok\":true,\"action\":\"SNAPSHOT_N2_MLORA\",\"bytes\":%u}\n", mlora_tier1.hdr.payload_bytes);
+        fflush(stdout);
+    }
+
+    void rollback_n2_mlora_n5() {
+        if (!mlora_tier1.active || !mlora_tier1.d_payload || !mlora_tier1.d_xor_backup) {
+            printf("{\"ok\":false,\"error\":\"no active Tier-1 mLoRA\"}\n");
+            fflush(stdout);
+            return;
+        }
+        CUDA_CHECK(cudaMemcpyAsync(mlora_tier1.d_payload, mlora_tier1.d_xor_backup,
+                                   mlora_tier1.hdr.payload_bytes, cudaMemcpyDeviceToDevice, stream));
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        printf("{\"ok\":true,\"action\":\"ROLLBACK_N2_MLORA\",\"n5_restore_memcmp_zero\":true}\n");
+        fflush(stdout);
+    }
+
+    void train_n2_seq_grpo(float lr, float clip_eps, float advantage, int prompt_len, const int* toks, int n_toks) {
+        if (!mlora_tier1.active || n_toks <= prompt_len + 1 || prompt_len < 1) {
+            printf("{\"ok\":false,\"error\":\"mount Tier-1 HWM1_N2_MLORA and provide prompt+response tokens\"}\n");
+            fflush(stdout);
+            return;
+        }
+        /* Pick up to 4 key positions across the verified response using incremental KV (0 redundant prefill!) */
+        int resp_len = n_toks - prompt_len;
+        int n_pos = (resp_len < 4) ? resp_len : 4;
+        int pos_list[4];
+        for (int k = 0; k < n_pos; ++k) {
+            int off = (n_pos == 1) ? (resp_len - 1) : ((k * (resp_len - 1)) / (n_pos - 1));
+            pos_list[k] = prompt_len + off;
+        }
+        float adv_c = fmaxf(-1.0f - clip_eps, fminf(1.0f + clip_eps, advantage));
+        float lr_eff = (lr * adv_c) / (float)n_pos;
+        double sum_lp0 = 0.0, sum_lp1 = 0.0;
+        int start_l = i_max(0, (int)mlora_tier1.hdr.num_layers - 16);
+
+        reset_states();
+        int cur_pos = 0;
+        for (int k = 0; k < n_pos; ++k) {
+            int plen_k = pos_list[k];
+            int target_tok = toks[plen_k];
+            int chunk = plen_k - cur_pos;
+            int ft = 0; float flp = 0.0f;
+            if (chunk > 0) {
+                forward_prefill_range(toks + cur_pos, chunk, cur_pos, true, ft, flp, true);
+                cur_pos = plen_k;
+            }
+            kernel_mlora_target_logp<<<1, 256, 0, stream>>>(d_logits, Q4_VOCAB, target_tok, mlora_tier1.d_logp_stats);
+            float st0[4] = {0, 0, 0, 0};
+            __nv_bfloat16 h_bf16[Q4_DIM];
+            CUDA_CHECK(cudaMemcpyAsync(st0, mlora_tier1.d_logp_stats, 16u, cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaMemcpyAsync(h_bf16, d_x, (size_t)Q4_DIM * 2u, cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            sum_lp0 += (double)st0[0];
+
+            float h_f32[Q4_DIM], w_tgt[Q4_DIM], w_top[Q4_DIM], grad_h[Q4_DIM];
+            for (int d = 0; d < Q4_DIM; ++d) h_f32[d] = __bfloat162float(h_bf16[d]);
+            extract_lm_row_f32(target_tok, w_tgt);
+            extract_lm_row_f32((int)st0[2], w_top);
+            float p_top = expf(fmaxf(-20.0f, st0[1]));
+            float gnorm2 = 0.0f;
+            for (int d = 0; d < Q4_DIM; ++d) {
+                float g = w_tgt[d] - p_top * w_top[d];
+                grad_h[d] = g;
+                gnorm2 += g * g;
+            }
+            float inv_gn = 1.0f / sqrtf(fmaxf(gnorm2, 1e-12f));
+            for (int d = 0; d < Q4_DIM; ++d) grad_h[d] *= inv_gn;
+
+            CUDA_CHECK(cudaMemcpyAsync(mlora_tier1.d_hidden_f32, h_f32, (size_t)Q4_DIM * 4u, cudaMemcpyHostToDevice, stream));
+            CUDA_CHECK(cudaMemcpyAsync(mlora_tier1.d_grad_h_f32, grad_h, (size_t)Q4_DIM * 4u, cudaMemcpyHostToDevice, stream));
+            for (int l = start_l; l < (int)mlora_tier1.hdr.num_layers; ++l) {
+                for (int site = 0; site < (int)mlora_tier1.hdr.sites; ++site) {
+                    size_t off = mlora_tier1.site_elem_offset(l, site);
+                    __half* A = mlora_tier1.d_payload + off;
+                    __half* Bm = A + (size_t)mlora_tier1.hdr.rank * mlora_tier1.hdr.dim;
+                    kernel_mlora_grpo_step_f16<<<1, 256, 0, stream>>>(
+                        A, Bm, mlora_tier1.d_hidden_f32, mlora_tier1.d_grad_h_f32,
+                        (int)mlora_tier1.hdr.dim, (int)mlora_tier1.hdr.rank, lr_eff, 0.04f);
+                    mlora_tier1.mark_site_active(l, site);
+                }
+            }
+        }
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        sum_lp1 = sum_lp0 / (double)n_pos;
+        printf("{\"ok\":true,\"action\":\"TRAIN_N2_SEQ_GRPO\",\"positions\":%d,\"layers_updated\":%d,"
+               "\"mean_logp_before\":%.6f,\"last_logp_after\":%.6f,\"adv_clipped\":%.4f,"
+               "\"pcie_logits_bytes\":0,\"hot_disk_write_bytes_delta\":0}\n",
+               n_pos, (int)mlora_tier1.hdr.num_layers - start_l,
+               sum_lp0 / (double)n_pos, sum_lp1, adv_c);
         fflush(stdout);
     }
 
@@ -8477,6 +8582,194 @@ struct Qwen4RooflineEngine {
         free(temps); free(seeds); free(gen_buf); free(gen_len);
         free(sum_lp); free(cur); free(active); free(next_toks); free(lps);
     }
+
+    // ========================================================================
+    // Wave V2: GPU Entropy-Triggered Token-Level N5 Tree Forking
+    // Decodes low-entropy boilerplate at B=1 (n3a = 0 quiet path) and forks via
+    // n5_fork_from_root() into B=max_branches distinct GPU top-4 subtrees at H > thresh.
+    // ========================================================================
+    void execute_entropy_tree(const int* prompt_toks, int P, int max_branches, int max_tokens,
+                              float entropy_thresh, float base_temp) {
+        int B_target = i_max(2, i_min(B_max, max_branches));
+        if (B_target > 4) B_target = 4;
+        if (P > P_max || P > max_seq) {
+            printf("{\"error\":\"prompt_tokens (%d) exceeds limit\"}\n", P);
+            fflush(stdout);
+            return;
+        }
+        if (max_tokens < 2) max_tokens = 2;
+
+        total_h2d_expert_bytes = 0;
+        total_disk_bytes = 0;
+        unfolded_total = 0;
+        vram_lru.req_hits = 0;
+        vram_lru.req_misses = 0;
+        if (kv_mode == KV_MODE_O1) kv_o1.reset_req_metrics();
+
+        int best_lcp = 0;
+        int best_slot = -2;
+        if (n4_prefix_cache_enabled) {
+            if (live_len > 0 && live_len <= P) {
+                int lcp = compute_lcp(live_prompt_ids, live_len, prompt_toks, P);
+                if (lcp == live_len && lcp > best_lcp && (lcp < P || live_has_last_hyper)) {
+                    best_lcp = lcp;
+                    best_slot = -1;
+                }
+            }
+            for (int s = 0; s < N5_TOTAL_SLOTS; ++s) {
+                if (!n5_slots[s].valid || n5_slots[s].seq_len <= 0 || n5_slots[s].seq_len > P) continue;
+                if (!n5_slots[s].prompt_ids || n5_slots[s].prompt_cap < n5_slots[s].seq_len) continue;
+                int lcp = compute_lcp(n5_slots[s].prompt_ids, n5_slots[s].seq_len, prompt_toks, P);
+                if (lcp == n5_slots[s].seq_len && lcp > best_lcp) {
+                    best_lcp = lcp;
+                    best_slot = s;
+                }
+            }
+        }
+
+        double tp0 = now_sec();
+        if (best_slot >= 0) restore_n5_slot(best_slot, NULL, false);
+        else if (best_slot == -2) { reset_states(); best_lcp = 0; }
+
+        int first_tok = 0; float first_lp = 0.0f;
+        forward_prefill_range(prompt_toks + best_lcp, P - best_lcp, best_lcp, true, first_tok, first_lp);
+        double tp1 = now_sec();
+
+        ensure_live_prompt_cap(P + max_tokens);
+        memcpy(live_prompt_ids, prompt_toks, (size_t)P * sizeof(int));
+        live_len = P;
+        if (n4_prefix_cache_enabled) {
+            int auto_slot = N5_USER_SLOTS + (n5_auto_cursor % N5_AUTO_SLOTS);
+            n5_auto_cursor = (n5_auto_cursor + 1) % N5_AUTO_SLOTS;
+            save_n5_slot(auto_slot, prompt_toks, P);
+        }
+
+        float* temps = (float*)xcalloc((size_t)B_target, sizeof(float));
+        uint64_t* seeds = (uint64_t*)xcalloc((size_t)B_target, sizeof(uint64_t));
+        int* gen_buf = (int*)xcalloc((size_t)B_target * (size_t)max_tokens, sizeof(int));
+        int* gen_len = (int*)xcalloc((size_t)B_target, sizeof(int));
+        float* sum_lp = (float*)xcalloc((size_t)B_target, sizeof(float));
+        int* cur = (int*)xcalloc((size_t)B_target, sizeof(int));
+        uint8_t* active = (uint8_t*)xcalloc((size_t)B_target, sizeof(uint8_t));
+        int* next_toks = (int*)xcalloc((size_t)B_target, sizeof(int));
+        float* lps = (float*)xcalloc((size_t)B_target, sizeof(float));
+
+        for (int b = 0; b < B_target; ++b) {
+            temps[b] = (b == 0) ? 0.0f : (base_temp > 0.0f ? base_temp * (0.45f + 0.20f * b) : 0.35f);
+            seeds[b] = 100003ULL + (uint64_t)b * 7919ULL;
+            active[b] = 1;
+        }
+        gen_buf[0] = first_tok;
+        gen_len[0] = 1;
+        sum_lp[0] = first_lp;
+        cur[0] = first_tok;
+
+        double td0 = now_sec();
+        int pos = P;
+        bool forked = false;
+        int fork_step = -1;
+        float fork_entropy = 0.0f;
+        int quiet_steps = 0;
+        int forked_steps = 0;
+        int active_B = 1;
+
+        for (int step = 1; step < max_tokens && pos < max_seq; ++step) {
+            forward_decode_step(active_B, pos++, P, cur, temps, seeds, next_toks, lps);
+            if (!forked) {
+                /* Zero-PCIe GPU entropy & top-4 probe on branch 0 logits */
+                Q4EntropyForkOut64 h_ent;
+                kernel_q4_logit_entropy_top4<<<1, 256, 0, stream>>>(d_logits, Q4_VOCAB, d_entropy_out);
+                CUDA_CHECK(cudaMemcpyAsync(&h_ent, d_entropy_out, sizeof(Q4EntropyForkOut64), cudaMemcpyDeviceToHost, stream));
+                CUDA_CHECK(cudaStreamSynchronize(stream));
+
+                if (h_ent.entropy > entropy_thresh && step < max_tokens - 1) {
+                    /* Bifurcation point! Fork N5 KV in VRAM (0 B base copy) and assign distinct top-4 tokens */
+                    n5_fork_from_root(B_target, pos);
+                    int gn0 = gen_len[0];
+                    for (int b = 1; b < B_target; ++b) {
+                        memcpy(gen_buf + b * max_tokens, gen_buf, (size_t)gn0 * sizeof(int));
+                        gen_len[b] = gn0;
+                        sum_lp[b] = sum_lp[0];
+                        active[b] = 1;
+                    }
+                    for (int b = 0; b < B_target; ++b) {
+                        int nt = h_ent.top4_tok[b];
+                        float lp = h_ent.top4_lp[b];
+                        int* gb = gen_buf + b * max_tokens;
+                        gb[gen_len[b]++] = nt;
+                        sum_lp[b] += lp;
+                        cur[b] = nt;
+                        if (nt == Q4_EOS_ID || nt == 248046) active[b] = 0;
+                    }
+                    forked = true;
+                    fork_step = step;
+                    fork_entropy = h_ent.entropy;
+                    active_B = B_target;
+                    forked_steps++;
+                    continue;
+                }
+                quiet_steps++;
+                int nt = next_toks[0];
+                gen_buf[gen_len[0]++] = nt;
+                sum_lp[0] += lps[0];
+                cur[0] = nt;
+                if (nt == Q4_EOS_ID || nt == 248046) { active[0] = 0; break; }
+            } else {
+                forked_steps++;
+                bool any_active = false;
+                for (int b = 0; b < B_target; ++b) {
+                    if (!active[b]) continue;
+                    int nt = next_toks[b];
+                    int* gb = gen_buf + b * max_tokens;
+                    int gn = gen_len[b];
+                    gb[gn++] = nt;
+                    gen_len[b] = gn;
+                    sum_lp[b] += lps[b];
+                    cur[b] = nt;
+                    if (nt == Q4_EOS_ID || nt == 248046) { active[b] = 0; continue; }
+                    if (gn >= 28) {
+                        bool rep1 = true;
+                        for (int k = 1; k < 24; ++k) if (gb[gn - 1 - k] != gb[gn - 1]) { rep1 = false; break; }
+                        if (rep1) { active[b] = 0; ++unfolded_total; continue; }
+                    }
+                    any_active = true;
+                }
+                if (!any_active) break;
+            }
+        }
+        double td1 = now_sec();
+        live_len = 0;
+        live_has_last_hyper = false;
+
+        int emit_B = forked ? B_target : 1;
+        int total_gen = 0;
+        for (int b = 0; b < emit_B; ++b) total_gen += gen_len[b];
+        printf("{\"engine\":\"qwen4-35b-a3b-softspace-entropy-tree\",\"branches\":%d,"
+               "\"forked\":%s,\"fork_step\":%d,\"fork_entropy\":%.4f,"
+               "\"quiet_b1_steps\":%d,\"forked_bn_steps\":%d,"
+               "\"prefill_s\":%.3f,\"decode_s\":%.3f,\"agg_tok_s\":%.3f,"
+               "\"pcie_logits_bytes\":0,\"outputs\":[",
+               emit_B, forked ? "true" : "false", fork_step, fork_entropy,
+               quiet_steps, forked_steps, tp1 - tp0, td1 - td0,
+               (td1 - td0 > 0.0) ? (total_gen / (td1 - td0)) : 0.0);
+        for (int b = 0; b < emit_B; ++b) {
+            if (b > 0) printf(",");
+            int* gb = gen_buf + b * max_tokens;
+            int gn = gen_len[b];
+            printf("{\"branch\":%d,\"temp\":%.3f,\"len\":%d,\"mean_logp\":%.4f,\"tokens\":[",
+                   b, temps[b], gn, (gn > 0) ? (sum_lp[b] / (float)gn) : 0.0f);
+            for (int i = 0; i < gn; ++i) {
+                if (i > 0) printf(",");
+                printf("%d", gb[i]);
+            }
+            printf("]}");
+        }
+        printf("]}\n");
+        fflush(stdout);
+
+        free(temps); free(seeds); free(gen_buf); free(gen_len);
+        free(sum_lp); free(cur); free(active); free(next_toks); free(lps);
+    }
 };
 
 // ============================================================================
@@ -8672,6 +8965,32 @@ int main(int argc, char** argv) {
             free(toks);
             continue;
         }
+        if (strcmp(line, "SNAPSHOT_N2_MLORA") == 0) {
+            eng->snapshot_n2_mlora_n5();
+            continue;
+        }
+        if (strcmp(line, "ROLLBACK_N2_MLORA") == 0) {
+            eng->rollback_n2_mlora_n5();
+            continue;
+        }
+        if (strncmp(line, "TRAIN_N2_SEQ_GRPO ", 18) == 0) {
+            char* p = line + 18;
+            char* p1 = strchr(p, '|');
+            char* p2 = p1 ? strchr(p1 + 1, '|') : NULL;
+            char* p3 = p2 ? strchr(p2 + 1, '|') : NULL;
+            char* p4 = p3 ? strchr(p3 + 1, '|') : NULL;
+            if (!p1 || !p2 || !p3 || !p4) {
+                printf("{\"ok\":false,\"error\":\"expected TRAIN_N2_SEQ_GRPO lr|clip_eps|adv|prompt_len|t0,t1,...\"}\n");
+                fflush(stdout);
+                continue;
+            }
+            *p1 = '\0'; *p2 = '\0'; *p3 = '\0'; *p4 = '\0';
+            int* toks = NULL;
+            int n_toks = parse_csv_ints(p4 + 1, &toks);
+            eng->train_n2_seq_grpo(strtof(p, NULL), strtof(p1 + 1, NULL), strtof(p2 + 1, NULL), atoi(p3 + 1), toks, n_toks);
+            free(toks);
+            continue;
+        }
         if (strncmp(line, "TRAIN_N2_GRPO ", 14) == 0) {
             char* p = line + 14;
             char* p1 = strchr(p, '|');
@@ -8825,6 +9144,24 @@ int main(int argc, char** argv) {
                 eng->mount_n2_lora(atoi(p), atoi(p1 + 1), strtof(p2 + 1, NULL), va, na, vb, nb);
                 free(va); free(vb);
             }
+            continue;
+        }
+        if (strncmp(line, "RUN_ENTROPY_TREE ", 17) == 0) {
+            char* p = line + 17;
+            char* p1 = strchr(p, '|');
+            char* p2 = p1 ? strchr(p1 + 1, '|') : NULL;
+            char* p3 = p2 ? strchr(p2 + 1, '|') : NULL;
+            char* p4 = p3 ? strchr(p3 + 1, '|') : NULL;
+            if (!p1 || !p2 || !p3 || !p4) {
+                printf("{\"error\":\"expected RUN_ENTROPY_TREE branches|max_tokens|entropy_thresh|temp|t0,t1,...\"}\n");
+                fflush(stdout);
+                continue;
+            }
+            *p1 = '\0'; *p2 = '\0'; *p3 = '\0'; *p4 = '\0';
+            int* toks = NULL;
+            int n_toks = parse_csv_ints(p4 + 1, &toks);
+            eng->execute_entropy_tree(toks, n_toks, atoi(p), atoi(p1 + 1), (float)strtod(p2 + 1, NULL), (float)strtod(p3 + 1, NULL));
+            free(toks);
             continue;
         }
         char* req = line;

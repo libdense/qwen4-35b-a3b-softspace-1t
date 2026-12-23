@@ -1,0 +1,56 @@
+{
+  "wave": "LB1",
+  "status": "PASS",
+  "boot_s": 25.55,
+  "health": {
+    "status": "ok",
+    "engine": "qwen4-35b-a3b-softspace-1t",
+    "model_id": "qwen4-35b-a3b-softspace-1t",
+    "context_window": 262144,
+    "kv_cavity_mib": 56.88,
+    "mlora_mounted": false
+  },
+  "models_count": 1,
+  "non_stream": {
+    "content": "391",
+    "has_reasoning_content": true,
+    "finish_reason": "stop",
+    "usage": {
+      "prompt_tokens": 37,
+      "completion_tokens": 18,
+      "total_tokens": 55
+    }
+  },
+  "stream_sse": {
+    "chunk_count": 3,
+    "saw_done": true
+  },
+  "tool_calling": {
+    "finish_reason": "tool_calls",
+    "tool_calls_count": 1,
+    "first_tool_name": "bash",
+    "first_tool_args": "{\"command\": \"cat version.txt\"}",
+    "roundtrip_ok": true,
+    "final_answer_preview": "The contents of `version.txt` are:\n\n```\n2.4.1-softspace\n```\n\nIt appears to contain a version number: **2.4.1-softspace** (version 2.4.1 with a \"softspace\" suffi"
+  },
+  "metrics": {
+    "model_id": "qwen4-35b-a3b-softspace-1t",
+    "context_window": 262144,
+    "kv_cavity_mib": 56.88,
+    "mlora_mounted": false,
+    "requests_served": 4,
+    "total_prompt_tokens": 460,
+    "total_completion_tokens": 115,
+    "mean_decode_tok_s": 8.59,
+    "total_cjk_leaks": 0,
+    "engine_vram_used_mib": 5390.0,
+    "gpu_vram_used_mib": 6457.0,
+    "host_mem": {
+      "rss_kb": 64568,
+      "hwm_kb": 65352,
+      "swap_kb": 0
+    }
+  },
+  "engine_vram_gib": 5.264,
+  "total_gpu_vram_gib": 6.306
+}

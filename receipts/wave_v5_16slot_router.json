@@ -1,0 +1,80 @@
+{
+  "wave": "V5",
+  "status": "PASS",
+  "bank": {
+    "n_slots": 8,
+    "pairs_checked": 56,
+    "max_fp64_crosstalk": 1.1319070680748666e-16,
+    "max_fp16_crosstalk": 2.151660737581551e-06,
+    "svd_truncation_loss": 0.0,
+    "manifest": [
+      {
+        "name": "qwen4_slot0_swe_python.mlora.hwm1",
+        "bytes": 7864384,
+        "imp3_mac32": "0xe1773d98",
+        "slot": 0,
+        "role": "swe_python"
+      },
+      {
+        "name": "qwen4_slot1_swe_javascript.mlora.hwm1",
+        "bytes": 7864384,
+        "imp3_mac32": "0xe47bc64f",
+        "slot": 1,
+        "role": "swe_javascript"
+      },
+      {
+        "name": "qwen4_slot2_swe_go.mlora.hwm1",
+        "bytes": 7864384,
+        "imp3_mac32": "0x6ad16f43",
+        "slot": 2,
+        "role": "swe_go"
+      },
+      {
+        "name": "qwen4_slot3_swe_rust.mlora.hwm1",
+        "bytes": 7864384,
+        "imp3_mac32": "0xb55568d2",
+        "slot": 3,
+        "role": "swe_rust"
+      },
+      {
+        "name": "qwen4_slot4_swe_c11.mlora.hwm1",
+        "bytes": 7864384,
+        "imp3_mac32": "0xdb90d341",
+        "slot": 4,
+        "role": "swe_c11"
+      },
+      {
+        "name": "qwen4_slot5_terminal_posix.mlora.hwm1",
+        "bytes": 7864384,
+        "imp3_mac32": "0x504432e4",
+        "slot": 5,
+        "role": "terminal_posix"
+      },
+      {
+        "name": "qwen4_slot6_fault_localization.mlora.hwm1",
+        "bytes": 7864384,
+        "imp3_mac32": "0xb7fb041a",
+        "slot": 6,
+        "role": "fault_localization"
+      },
+      {
+        "name": "qwen4_slot7_adversarial_breaker.mlora.hwm1",
+        "bytes": 7864384,
+        "imp3_mac32": "0xfc8a613e",
+        "slot": 7,
+        "role": "adversarial_breaker"
+      }
+    ],
+    "wall_s": 95.43
+  },
+  "route_checks": {
+    "py": true,
+    "js": true,
+    "go": true,
+    "rs": true,
+    "c": true,
+    "term": true,
+    "localize": true,
+    "breaker": true
+  }
+}

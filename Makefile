@@ -5,11 +5,15 @@ LEAN       ?= lean
 CFLAGS     := -O3 -std=c11 -Wall -Wextra -Werror -ffp-contract=off
 CUDA_ARCH  ?= sm_86
 
-.PHONY: all cpu cuda lean test clean
+PULSAR_SRC := engines/pulsar_pod/src/pbit_core.c engines/pulsar_pod/src/highwayman_core.c engines/pulsar_pod/src/qbit_core.c engines/pulsar_pod/src/pulsar_core.c engines/pulsar_pod/src/pulsar_acoustic.c engines/pulsar_pod/src/pulsar_qbit_zkqx.c
 
-all: cpu cuda
+.PHONY: all cpu cuda pulsar lean test clean
+
+all: cpu pulsar cuda
 
 cpu: bin/qwen4_jolt_sc100m_cpu
+
+pulsar: bin/libpulsar_pod.so bin/test_pulsar_ipr_bridge
 
 cuda: bin/qwen4_swarm_cuda bin/test_hwm1_n2_mlora bin/qwen4_jolt_sc100m_sm75_sm86
 
@@ -25,7 +29,17 @@ bin/qwen4_jolt_sc100m_cpu: engines/qwen4_1t/qwen4_jolt_sc100m_cpu_ref.c engines/
 	@mkdir -p bin
 	$(CC) $(CFLAGS) -Iengines/qwen4_1t $< -o $@
 
-bin/qwen4_swarm_cuda: engines/qwen4_1t/qwen4_swarm_cuda.cu engines/qwen4_1t/kv_cavity_o1.cuh engines/qwen4_1t/hwm1_n2_mlora.cuh engines/qwen4_1t/qwen4_hwm1_state_table.h engines/qwen4_1t/qwen4_q2lm_kernels.cuh engines/qwen4_1t/qwen4_wmma_prefill.cuh bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o
+PULSAR_CFLAGS := $(CFLAGS) -Wno-stringop-overread -Wno-stringop-overflow -Wno-maybe-uninitialized
+
+bin/libpulsar_pod.so: engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.h $(PULSAR_SRC)
+	@mkdir -p bin
+	$(CC) $(PULSAR_CFLAGS) -fPIC -shared -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/pulsar_ipr_bridge.c $(PULSAR_SRC) -o $@
+
+bin/test_pulsar_ipr_bridge: engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.h $(PULSAR_SRC)
+	@mkdir -p bin
+	$(CC) $(PULSAR_CFLAGS) -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c $(PULSAR_SRC) -o $@
+
+bin/qwen4_swarm_cuda: engines/qwen4_1t/qwen4_swarm_cuda.cu engines/qwen4_1t/kv_cavity_o1.cuh engines/qwen4_1t/hwm1_n2_mlora.cuh engines/qwen4_1t/qwen4_hwm1_state_table.h engines/qwen4_1t/qwen4_q2lm_kernels.cuh engines/qwen4_1t/qwen4_wmma_prefill.cuh engines/qwen4_1t/qwen4_entropy_tree.cuh bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o
 	@mkdir -p bin
 	$(NVCC) $(NVCC_CCBIN) -std=c++17 -O3 -arch=$(CUDA_ARCH) --fmad=false -Iengines/qwen4_1t $< bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o -lcublas -Xlinker -lpthread -lm -o $@
 
@@ -39,6 +53,9 @@ bin/qwen4_jolt_sc100m_sm75_sm86: engines/qwen4_1t/qwen4_jolt_sc100m_sm75_sm86.cu
 
 lean:
 	$(LEAN) -DwarningAsError=true lean/Qwen4JoltFusionProofs.lean
+	$(LEAN) -DwarningAsError=true lean/Qwen4LeaderboardProofs.lean
+	$(LEAN) -DwarningAsError=true lean/Qwen4PulsarIprProofs.lean
+	$(LEAN) -DwarningAsError=true lean/Qwen4Zenith85Proofs.lean
 
 test: cpu cuda
 	./bin/qwen4_swarm_cuda --self-test

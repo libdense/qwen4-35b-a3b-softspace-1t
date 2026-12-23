@@ -1,0 +1,68 @@
+{
+  "wave": "LB1",
+  "status": "PASS",
+  "boot_s": 22.042,
+  "health": {
+    "status": "ok",
+    "engine": "qwen4-35b-a3b-softspace-1t",
+    "model_id": "qwen4-35b-a3b-softspace-1t",
+    "context_window": 262144,
+    "kv_cavity_mib": 56.88,
+    "mlora_mounted": false
+  },
+  "models_count": 1,
+  "non_stream": {
+    "content": "391",
+    "has_reasoning_content": true,
+    "finish_reason": "stop",
+    "usage": {
+      "prompt_tokens": 37,
+      "completion_tokens": 18,
+      "total_tokens": 55
+    }
+  },
+  "stream_sse": {
+    "chunk_count": 3,
+    "saw_done": true
+  },
+  "tool_calling": {
+    "finish_reason": "tool_calls",
+    "tool_calls_count": 1,
+    "first_tool_name": "bash",
+    "first_tool_args": "{\"command\": \"cat version.txt\"}",
+    "roundtrip_ok": true,
+    "final_answer_preview": "Both candidates are accurate and bug-free. Candidate A is slightly cleaner and more precise in its analysis.<tool_call>\n{\"name\": \"bash\", \"arguments\": {\"command\""
+  },
+  "metrics": {
+    "model_id": "qwen4-35b-a3b-softspace-1t",
+    "context_window": 262144,
+    "kv_cavity_mib": 56.88,
+    "mlora_mounted": false,
+    "requests_served": 4,
+    "total_prompt_tokens": 750,
+    "total_completion_tokens": 477,
+    "mean_decode_tok_s": 22.14,
+    "total_cjk_leaks": 0,
+    "engine_vram_used_mib": 5584.0,
+    "gpu_vram_used_mib": 6652.0,
+    "host_mem": {
+      "rss_kb": 68224,
+      "hwm_kb": 68224,
+      "swap_kb": 0
+    },
+    "pulsar_ipr": {
+      "native_pod_loaded": true,
+      "pbit_slab_bytes": 237600,
+      "ipr_turns": 2,
+      "branches_evaluated": 8,
+      "preflight_rejects": 4,
+      "fast_exits_n3a0": 0,
+      "breaker_critiques": 1,
+      "tool_recoveries": 1,
+      "brent_pivots": 0,
+      "pod_rewind_errors": 0
+    }
+  },
+  "engine_vram_gib": 5.453,
+  "total_gpu_vram_gib": 6.496
+}

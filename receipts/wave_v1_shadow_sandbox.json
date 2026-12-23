@@ -1,0 +1,15 @@
+{
+  "wave": "V1",
+  "status": "PASS",
+  "shadow_root": "/tmp",
+  "checks": {
+    "py_bad_caught": true,
+    "py_good_passed": true,
+    "rust_overflow_caught": true,
+    "rust_good_passed": true,
+    "c_werror_caught": true,
+    "c_good_passed": true,
+    "path_traversal_blocked": true
+  },
+  "wall_s": 0.346
+}

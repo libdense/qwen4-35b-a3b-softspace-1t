@@ -1,0 +1,58 @@
+{
+  "wave": "LB3",
+  "status": "PASS",
+  "sc049_orthogonality": {
+    "max_fp64_crosstalk": 4.85722573273506e-17,
+    "max_fp16_crosstalk": 2.2301319404505193e-06,
+    "threshold": 1e-12
+  },
+  "swe_training": {
+    "tasks_trained": 12,
+    "branch_rollouts": 24,
+    "branch_first_turn_passes": 0,
+    "positive_updates": 12,
+    "negative_updates": 2,
+    "steps_accepted": 11,
+    "steps_rolled_back": 1,
+    "mean_logp_before": -0.8053,
+    "wall_s": 654.09,
+    "save_resp": {
+      "ok": true,
+      "action": "SAVE_N2_MLORA",
+      "epoch": 1
+    }
+  },
+  "terminal_training": {
+    "tasks_trained": 12,
+    "branch_rollouts": 24,
+    "branch_first_turn_passes": 0,
+    "positive_updates": 12,
+    "negative_updates": 4,
+    "steps_accepted": 10,
+    "steps_rolled_back": 2,
+    "mean_logp_before": -1.6025,
+    "wall_s": 537.84,
+    "save_resp": {
+      "ok": true,
+      "action": "SAVE_N2_MLORA",
+      "epoch": 1
+    }
+  },
+  "grassmann_svd_merge": {
+    "path": "qwen4_agent_unified.mlora.hwm1",
+    "bytes": 7864384,
+    "imp3_mac32": "0xf07da013",
+    "active_swe_sites": 32,
+    "active_term_sites": 32,
+    "max_svd_tail_rel_err": 0.145472
+  },
+  "security_and_hotswap": {
+    "tamper_rejected": 128,
+    "tamper_total": 128,
+    "clean_mount_ok": true,
+    "hotswap_ms": 8.499,
+    "n5_snapshot_ok": true,
+    "n5_rollback_memcmp_zero": true
+  },
+  "total_wall_s": 1221.41
+}

@@ -1,0 +1,24 @@
+{
+  "wave": "LB2",
+  "status": "PASS",
+  "total_tasks": 72,
+  "by_category_split": {
+    "swe_train": 24,
+    "swe_eval": 12,
+    "terminal_train": 24,
+    "terminal_eval": 12
+  },
+  "by_language": {
+    "python": 10,
+    "javascript": 8,
+    "go": 6,
+    "rust": 6,
+    "c": 6,
+    "bash": 36
+  },
+  "contamination_hits": 0,
+  "unpatched_fail": 72,
+  "gold_pass": 72,
+  "failures": [],
+  "wall_s": 6.912
+}

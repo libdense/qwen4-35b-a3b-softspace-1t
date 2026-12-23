@@ -1,0 +1,23 @@
+{
+  "wave": "V4",
+  "status": "PASS",
+  "expert_quant": "q4_0",
+  "pure_q8": {
+    "tokens": 64,
+    "decode_s": 3.391,
+    "agg_tok_s": 18.872,
+    "engine_vram_gib": 5.264
+  },
+  "q8_sc051_spec4": {
+    "tokens": 64,
+    "decode_s": 5.468,
+    "agg_tok_s": 11.705,
+    "spec_accept_rate": 0.7581,
+    "spec_drafted_tokens": 62,
+    "spec_accepted_tokens": 47,
+    "engine_vram_gib": 5.445
+  },
+  "lossless_greedy_exact_parity": true,
+  "token_mismatches": 0,
+  "spec_speedup": 0.62
+}

@@ -1,0 +1,63 @@
+diff --git a/scripts/serve_softspace_qwen4.sh b/scripts/serve_softspace_qwen4.sh
+new file mode 100755
+index 0000000..1111111
+--- /dev/null
++++ b/scripts/serve_softspace_qwen4.sh
+@@ -0,0 +1,54 @@
++#!/usr/bin/env bash
++# DRAFT (UNSENT) PR patch for NielsRogge/harbor-hf-jobs
++# Adds Pure-Softspace qwen4-35b-a3b-softspace-1t serving backend (8 GB GPU / 262K O(1) KV)
++# Mirrors scripts/serve_llama.sh interface (MODEL_BASE_URL + SERVE_EXPOSED=1).
++set -euo pipefail
++
++HOST="${HOST:-127.0.0.1}"
++PORT="${PORT:-8080}"
++if [[ "${SERVE_EXPOSED:-0}" == "1" ]]; then
++    HOST="0.0.0.0"
++fi
++
++SOFTSPACE_REPO="${SOFTSPACE_REPO:-/workspace/qwen4-35b-a3b-softspace-1t}"
++BINARY="${SOFTSPACE_QWEN4_BIN:-${SOFTSPACE_REPO}/bin/qwen4_swarm_cuda}"
++MODEL_DIR="${SOFTSPACE_QWEN4_MODEL_DIR:?Set SOFTSPACE_QWEN4_MODEL_DIR to Qwen4 HF directory}"
++PACK_FILE="${SOFTSPACE_QWEN4_PACK_FILE:?Set SOFTSPACE_QWEN4_PACK_FILE to qwen4_q8_softspace.bin}"
++MLORA_PATH="${SOFTSPACE_QWEN4_MLORA:-}"
++MODEL_ID="${MODEL_ID:-qwen4-35b-a3b-softspace-1t}"
++VRAM_CACHE_MB="${VRAM_CACHE_MB:-1400}"
++
++if [[ ! -x "${BINARY}" ]]; then
++    make -C "${SOFTSPACE_REPO}" cuda >&2
++fi
++
++ARGS=(
++    --binary "${BINARY}"
++    --model-dir "${MODEL_DIR}"
++    --pack-file "${PACK_FILE}"
++    --model-id "${MODEL_ID}"
++    --host "${HOST}"
++    --port "${PORT}"
++    --vram-cache-mb "${VRAM_CACHE_MB}"
++)
++if [[ -n "${MLORA_PATH}" ]]; then
++    ARGS+=(--mlora "${MLORA_PATH}")
++fi
++
++export OMP_NUM_THREADS="${OMP_NUM_THREADS:-6}"
++export OMP_PROC_BIND="${OMP_PROC_BIND:-close}"
++export OMP_PLACES="${OMP_PLACES:-cores}"
++export OMP_WAIT_POLICY="${OMP_WAIT_POLICY:-PASSIVE}"
++
++echo "Starting qwen4-35b-a3b-softspace-1t on http://${HOST}:${PORT}/v1 (262144 ctx, 56.88 MiB O(1) KV)" >&2
++python3 -B -O "${SOFTSPACE_REPO}/gateway/qwen4_openai_harbor_server.py" "${ARGS[@]}" &
++SERVER_PID=$!
++
++for _ in $(seq 1 180); do
++    if curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
++        echo "MODEL_BASE_URL=http://${HOST}:${PORT}/v1"
++        wait "${SERVER_PID}"
++        exit $?
++    fi
++    sleep 1
++done
++echo "Timed out waiting for softspace qwen4 server" >&2
++kill "${SERVER_PID}" 2>/dev/null || true
++exit 1
