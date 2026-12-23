@@ -1,0 +1,9 @@
+qwen4-35b-a3b-softspace-1t
+Copyright 2026 Aquarius Lab / Merlin Numa
+
+This product includes pure-softspace CUDA/C11/Python runtime software and
+sealed HWM1 specialist vaults developed by Aquarius Lab (https://aquariuslab.org/).
+
+Upstream base model weights (Qwen/Qwen4-35B-A3B) are NOT redistributed in this
+repository. Users download base model weights directly from HuggingFace under
+the upstream model's respective license.
