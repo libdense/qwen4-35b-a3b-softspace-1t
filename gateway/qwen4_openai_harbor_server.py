@@ -360,6 +360,7 @@ class Qwen4HarborEngine:
         entropy_tree: bool = True,
         entropy_thresh: float = 1.05,
         q8_full: bool = False,
+        expert_e8v: bool = False,
         spec_draft_k: int = 0,
         coalesce_ms: int = 15,
         kv_q8_multi: bool = False,
@@ -378,6 +379,13 @@ class Qwen4HarborEngine:
         self.entropy_tree = bool(entropy_tree)
         self.entropy_thresh = float(entropy_thresh)
         self.q8_full = bool(q8_full)
+        is_e8v_magic = False
+        try:
+            with open(pack_file, "rb") as _pf:
+                is_e8v_magic = (_pf.read(8) == b"Q4SSE8V1")
+        except OSError:
+            pass
+        self.expert_e8v = bool(expert_e8v) or is_e8v_magic
         self.spec_draft_k = max(0, int(spec_draft_k))
         self.coalesce_ms = max(0, int(coalesce_ms))
         self.kv_q8_multi = bool(kv_q8_multi)
@@ -425,7 +433,7 @@ class Qwen4HarborEngine:
             "--serve",
             "--model-dir",
             str(model_dir),
-            "--pack-file",
+            "--e8v-pack-file" if self.expert_e8v else "--pack-file",
             str(pack_file),
             "--branches",
             str(int(branches)),
@@ -441,7 +449,9 @@ class Qwen4HarborEngine:
         ]
         if not self.kv_q8_multi:
             cmd.append("--kv-d4")
-        if self.q8_full:
+        if self.expert_e8v:
+            cmd.append("--expert-e8v")
+        elif self.q8_full:
             cmd.append("--expert-q8")
         else:
             cmd.append("--expert-q4")
@@ -449,6 +459,8 @@ class Qwen4HarborEngine:
             cmd.extend(["--spec-draft", str(self.spec_draft_k)])
         if cpu_cold and not self.q8_full:
             cmd.append("--cpu-cold")
+        else:
+            cmd.append("--no-cpu-cold")
         if nvme_stream:
             cmd.append("--nvme-stream")
         if self.think_cap > 0:
@@ -1147,6 +1159,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--no-entropy-tree", action="store_false", dest="entropy_tree")
     ap.add_argument("--entropy-thresh", type=float, default=1.05, help="GPU Shannon entropy threshold for N5 fork")
     ap.add_argument("--q8-full", action="store_true", default=False, help="Run pure Q8_0 experts (recommended on >= 24 GB GPUs)")
+    ap.add_argument("--expert-e8v", action="store_true", default=False, help="Run pbit x Pulsar H32-E8V-3.25B pack (auto-detected on Q4SSE8V1 magic)")
     ap.add_argument("--spec-draft-k", type=int, default=0, help="Enable SC-051 lossless speculative cascade (0..4)")
     ap.add_argument("--kv-q8-multi", action="store_true", default=False, help="Enable KV_MODE_Q8 + RUN_MULTI_TASK Harbor coalescer")
     ap.add_argument("--coalesce-ms", type=int, default=15, help="Harbor micro-batch coalescer window in ms")
@@ -1181,6 +1194,7 @@ def main() -> int:
         entropy_tree=False if strict_oe else args.entropy_tree,
         entropy_thresh=args.entropy_thresh,
         q8_full=args.q8_full,
+        expert_e8v=args.expert_e8v,
         spec_draft_k=args.spec_draft_k,
         coalesce_ms=args.coalesce_ms,
         kv_q8_multi=args.kv_q8_multi,

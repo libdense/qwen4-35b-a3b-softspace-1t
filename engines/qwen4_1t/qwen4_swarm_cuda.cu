@@ -3398,7 +3398,7 @@ struct SafetensorsStore {
         }
     }
 
-    bool load_index(const char* dir) {
+    bool load_index(const char* dir, bool allow_partial = false) {
         char idx_path[1024];
         snprintf(idx_path, sizeof(idx_path), "%s/model.safetensors.index.json", dir);
         FILE* f = fopen(idx_path, "rb");
@@ -3442,6 +3442,7 @@ struct SafetensorsStore {
         for (int s = 0; s < n_found; ++s) {
             char full[1024];
             snprintf(full, sizeof(full), "%s/%s", dir, shard_names[s]);
+            if (allow_partial && access(full, R_OK) != 0) continue;
             int sidx = add_or_get_shard(full);
             int fd = shard_fds[sidx];
             uint64_t hlen = 0;
@@ -5844,11 +5845,19 @@ struct Qwen4RooflineEngine {
             CUDA_CHECK(cudaEventCreateWithFlags(&ev_lm_done[i], cudaEventDisableTiming));
         }
 
-        if (!store.load_index(model_dir)) {
+        const bool have_pack_arg = (use_expert_e8v && e8v_pack_arg && e8v_pack_arg[0]) ||
+                                   (use_expert_q2lm && q2lm_pack_arg && q2lm_pack_arg[0]) ||
+                                   (q4_pack_arg && q4_pack_arg[0]) ||
+                                   (pack_file && pack_file[0]);
+        if (!store.load_index(model_dir, have_pack_arg)) {
             fprintf(stderr, "Failed to load index %s\n", model_dir);
             exit(13);
         }
         ple.init(store);
+        if (have_pack_arg && !ple.ready) {
+            fprintf(stderr, "FATAL: Partial safetensors dir missing Layer-1 PLE shards in %s\n", model_dir);
+            exit(13);
+        }
 
         double t0 = now_sec();
         char q4_pack_path[1024];
