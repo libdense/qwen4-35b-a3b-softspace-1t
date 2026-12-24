@@ -568,7 +568,7 @@ class Qwen4HarborEngine:
 
         ctk = payload.get("chat_template_kwargs") or {}
         reasoning_effort = str(payload.get("reasoning_effort", "high")).lower()
-        enable_thinking = bool(ctk.get("enable_thinking", reasoning_effort != "none"))
+        enable_thinking = bool(payload.get("enable_thinking", ctk.get("enable_thinking", reasoning_effort != "none")))
         preserve_thinking = bool(payload.get("preserve_thinking", ctk.get("preserve_thinking", True)))
 
         use_ipr = (not self.strict_openevals) and self.pulsar_ipr and bool(tools) and self.branches >= 2

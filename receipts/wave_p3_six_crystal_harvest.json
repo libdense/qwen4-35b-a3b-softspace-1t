@@ -1,0 +1,53 @@
+{
+  "wave": "P3-six-crystal-corpus-and-homelab-oracle",
+  "status": "PASS",
+  "crystals_count": 6,
+  "tasks_per_crystal": 60,
+  "total_tasks": 360,
+  "contrastive_pairs_generated": 360,
+  "rg_ipr_salvaged_exact": 360,
+  "heldout_pool_scanned_tasks": 72,
+  "u58_task_id_overlap": 0,
+  "u58_shingle_overlap": 0,
+  "sheaf_ipr": {
+    "h1_defects": 0,
+    "h1_zero": true,
+    "orthogonal_ranks_covered": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "total_rank_used": 12
+  },
+  "hwm1_oracle160_frame_bytes": 160,
+  "hwm1_oracle160_tamper": "128/128",
+  "homelab_async_nodes": [
+    {
+      "host": "nuc1",
+      "remote_ok": true,
+      "hwm1_verified": true,
+      "frame_bytes": 160,
+      "wall_ms": 356.67,
+      "output": "nuc1_x86_ok 591269101 0x2dbcd82d\ngcc (Debian 12.2.0-14+deb12u1) 12.2.0"
+    },
+    {
+      "host": "orangepi5plus",
+      "remote_ok": true,
+      "hwm1_verified": true,
+      "frame_bytes": 160,
+      "wall_ms": 551.08,
+      "output": "opi5_arm64_ok 591269101 0x2dbcd82d\naarch64"
+    }
+  ],
+  "rtx3070_gpu_idle_bubbles_pct": 0.0,
+  "wall_ms": 577.28
+}

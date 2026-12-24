@@ -1,0 +1,22 @@
+{
+  "wave": "LB4",
+  "status": "PASS",
+  "published": false,
+  "peft_export": {
+    "peft_dir": "p5_peft_export",
+    "tensor_count": 160,
+    "nonzero_b_sites": 32,
+    "imp3_mac32": "0x15a9b727"
+  },
+  "merge_exactness_self_test": {
+    "status": "PASS",
+    "tested_layer": 39,
+    "merged_tensors": 1,
+    "max_abs_forward_err": 1.430511474609375e-06,
+    "threshold": 0.0001
+  },
+  "full_shard_merge": {
+    "skipped": true,
+    "reason": "local dry-run staging only"
+  }
+}

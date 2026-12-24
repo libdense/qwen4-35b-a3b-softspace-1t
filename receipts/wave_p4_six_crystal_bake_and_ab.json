@@ -1,0 +1,429 @@
+{
+  "wave": "P4-six-crystal-sc049-bake-and-strict-ab",
+  "status": "PASS",
+  "promoted_to_wave_p5": true,
+  "unified_cartridge_name": "qwen4_openevals_6crystal_unified.mlora.hwm1",
+  "sc049_orthogonality": {
+    "max_anchor_leak_fp64": 3.729655473350135e-17,
+    "max_cross_crystal_leak_fp64": 2.1169047417779474e-16,
+    "c6_math_projected_sites": 8,
+    "under_1e12": true
+  },
+  "live_gpu_grpo_steps": [
+    {
+      "step": 1,
+      "crystal": "C1",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 2,
+      "crystal": "C1",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 3,
+      "crystal": "C2",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 4,
+      "crystal": "C2",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 5,
+      "crystal": "C3",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 6,
+      "crystal": "C3",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 7,
+      "crystal": "C4",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 8,
+      "crystal": "C4",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 9,
+      "crystal": "C5",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 10,
+      "crystal": "C5",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 11,
+      "crystal": "C6",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    },
+    {
+      "step": 12,
+      "crystal": "C6",
+      "positions": 4,
+      "layers_updated": 16,
+      "delta_logp": 0.0
+    }
+  ],
+  "mean_delta_logp": 0.0,
+  "wal_poison_bisection_nc": {
+    "status": "PASS",
+    "window_w": 16,
+    "poison_batch_idx": 11,
+    "isolated_batch_idx": 11,
+    "bisection_probes": 4,
+    "n3a_quarantined_trit": 2,
+    "n5_restore_memcmp_zero": true
+  },
+  "k4_n5_lookahead_soup": {
+    "base_anchors_passed": 4,
+    "selected_winner": "k3_full_6crystal_0.50x",
+    "candidates": [
+      {
+        "candidate": "k1_conservative_0.25x_c1_c5",
+        "scale_mult": 0.25,
+        "includes_c6_math": false,
+        "anchors_passed": 4,
+        "anchors_total": 4,
+        "cjk_leaks": 0,
+        "score": 400
+      },
+      {
+        "candidate": "k2_balanced_0.50x_c1_c5",
+        "scale_mult": 0.5,
+        "includes_c6_math": false,
+        "anchors_passed": 4,
+        "anchors_total": 4,
+        "cjk_leaks": 0,
+        "score": 400
+      },
+      {
+        "candidate": "k3_full_6crystal_0.50x",
+        "scale_mult": 0.5,
+        "includes_c6_math": true,
+        "anchors_passed": 4,
+        "anchors_total": 4,
+        "cjk_leaks": 0,
+        "score": 405
+      },
+      {
+        "candidate": "k4_full_6crystal_1.00x",
+        "scale_mult": 1.0,
+        "includes_c6_math": true,
+        "anchors_passed": 4,
+        "anchors_total": 4,
+        "cjk_leaks": 0,
+        "score": 405
+      }
+    ]
+  },
+  "hwm1_tamper_and_hotswap": {
+    "tamper_refused": "128/128",
+    "caught": 128,
+    "hot_swap_ms": 0.4952,
+    "remount_ok": true
+  },
+  "strict_1shot_ab_shootout": {
+    "heldout_tasks_evaluated": 8,
+    "arm_a_base": {
+      "arm": "arm_a_base_strict_1shot",
+      "strict_openevals": true,
+      "swe_passed": 3,
+      "swe_total": 4,
+      "swe_pct": 75.0,
+      "terminal_passed": 2,
+      "terminal_total": 4,
+      "terminal_pct": 50.0,
+      "combined_index_50_50": 62.5,
+      "total_ci95": [
+        30.57,
+        86.32
+      ],
+      "total_gen_tokens": 4021,
+      "cjk_leaks": 0,
+      "anchors": {
+        "passed": 3,
+        "total": 4,
+        "cjk_leaks": 0,
+        "details": [
+          {
+            "id": "math_17x23",
+            "ok": true,
+            "cjk": 0,
+            "preview": "391"
+          },
+          {
+            "id": "fact_france",
+            "ok": true,
+            "cjk": 0,
+            "preview": "Paris"
+          },
+          {
+            "id": "pow2_10",
+            "ok": true,
+            "cjk": 0,
+            "preview": "1024"
+          },
+          {
+            "id": "terminus2_json",
+            "ok": false,
+            "cjk": 0,
+            "preview": "{\n  \"analysis\": \"The task is to create a file named hi.txt in the /app directory. The /app directory may or may not exis"
+          }
+        ]
+      },
+      "wall_s": 601.42,
+      "tasks": [
+        {
+          "task_id": "swe_py_07_ini_parser",
+          "category": "swe",
+          "language": "python",
+          "passed": false,
+          "turns_used": 1,
+          "total_tool_calls": 0,
+          "valid_tool_calls": 0,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "swe_py_08_hunk_patcher",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "swe_py_09_dijkstra_zero",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 3,
+          "total_tool_calls": 2,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "swe_py_10_cron_field",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "term_25_eval_p95_latency",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 3,
+          "total_tool_calls": 2,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "term_26_eval_git_merge",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 5,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "term_27_eval_csv_repair",
+          "category": "terminal",
+          "language": "bash",
+          "passed": false,
+          "turns_used": 2,
+          "total_tool_calls": 1,
+          "valid_tool_calls": 1,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "term_28_eval_dangling_links",
+          "category": "terminal",
+          "language": "bash",
+          "passed": false,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0
+        }
+      ]
+    },
+    "arm_b_6crystal_baked": {
+      "arm": "arm_b_6crystal_baked_strict_1shot",
+      "strict_openevals": true,
+      "swe_passed": 3,
+      "swe_total": 4,
+      "swe_pct": 75.0,
+      "terminal_passed": 4,
+      "terminal_total": 4,
+      "terminal_pct": 100.0,
+      "combined_index_50_50": 87.5,
+      "total_ci95": [
+        52.91,
+        97.76
+      ],
+      "total_gen_tokens": 3725,
+      "cjk_leaks": 0,
+      "anchors": {
+        "passed": 3,
+        "total": 4,
+        "cjk_leaks": 0,
+        "details": [
+          {
+            "id": "math_17x23",
+            "ok": true,
+            "cjk": 0,
+            "preview": "391"
+          },
+          {
+            "id": "fact_france",
+            "ok": true,
+            "cjk": 0,
+            "preview": "Paris"
+          },
+          {
+            "id": "pow2_10",
+            "ok": true,
+            "cjk": 0,
+            "preview": "1024"
+          },
+          {
+            "id": "terminus2_json",
+            "ok": false,
+            "cjk": 0,
+            "preview": "{\n  \"analysis\": \"The task is to create a file named hi.txt in the /app directory. The /app directory may or may not exis"
+          }
+        ]
+      },
+      "wall_s": 446.15,
+      "tasks": [
+        {
+          "task_id": "swe_py_07_ini_parser",
+          "category": "swe",
+          "language": "python",
+          "passed": false,
+          "turns_used": 2,
+          "total_tool_calls": 1,
+          "valid_tool_calls": 1,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "swe_py_08_hunk_patcher",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "swe_py_09_dijkstra_zero",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "swe_py_10_cron_field",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "term_25_eval_p95_latency",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "term_26_eval_git_merge",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 5,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "term_27_eval_csv_repair",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 4,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0
+        },
+        {
+          "task_id": "term_28_eval_dangling_links",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 4,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0
+        }
+      ]
+    },
+    "delta_combined_pts": 25.0,
+    "anchor_non_regression": true
+  },
+  "gpu_vram_mib": {
+    "total_used_mib": 6167.0,
+    "engine_used_mib": 5056.0
+  },
+  "host_swap_kb": 0,
+  "wall_s": 1178.11
+}
