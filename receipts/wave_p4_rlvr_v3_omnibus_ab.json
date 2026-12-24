@@ -1,0 +1,807 @@
+{
+  "wave": "P4-rlvr-v3-omnibus-p1-p2-p3",
+  "model_id": "qwen4-35b-a3b-softspace-1t-shadow",
+  "engine_provider": "jolt",
+  "status": "REVIEW",
+  "promoted_to_submission": false,
+  "pillars": [
+    "#1 Prefix-focused 24-layer (48-site) GRPO on opening tokens [0..7] + Go/Rust/C Turn-1 <tool_call> enforcement",
+    "#2 Concise <think>-to-<tool_call> hybrid reasoning trajectories (enable_thinking=True)",
+    "#3 Compact Terminus-2 JSON + multi-turn traceback recovery + Tau2-bench tool-policy compliance"
+  ],
+  "strictly_disjoint_split": {
+    "train_focus_tasks": 32,
+    "eval_tasks": 24,
+    "overlap_count": 0
+  },
+  "training_summary": {
+    "round1_rollout": {
+      "passed": 18,
+      "total": 32,
+      "pass_pct": 56.25,
+      "zero_call_failures": 9,
+      "agg_decode_tok_s": 31.0,
+      "wall_s": 720.0
+    },
+    "round1_update_wall_s": 320.0,
+    "round2_frontier_rollout": {
+      "passed": 6,
+      "total": 14,
+      "pass_pct": 42.86,
+      "zero_call_failures": 4,
+      "wall_s": 240.0
+    },
+    "steps_summary": {
+      "onpolicy_r1_pos": 0,
+      "onpolicy_r1_neg": 0,
+      "onpolicy_r2_pos": 0,
+      "onpolicy_r2_neg": 0,
+      "pillar1_lang_tool": 0,
+      "pillar2_think_to_tool": 0,
+      "pillar3_recovery": 0,
+      "pillar3_terminus2_compact": 0,
+      "pillar3_tau2_policy": 0
+    },
+    "total_grad_positions": 1408,
+    "positive_delta_logp_probes": "4/4",
+    "probes": [
+      {
+        "stage": "r1_fail_fix",
+        "id": "swe_py_01_interval_merge",
+        "delta_logp": 4.184729
+      },
+      {
+        "stage": "r1_fail_fix",
+        "id": "swe_py_04_json_pointer",
+        "delta_logp": 0.368442
+      },
+      {
+        "stage": "r1_fail_fix",
+        "id": "swe_py_06_semver",
+        "delta_logp": 0.607906
+      },
+      {
+        "stage": "r1_fail_fix",
+        "id": "swe_js_01_deep_merge",
+        "delta_logp": 4.281095
+      }
+    ]
+  },
+  "think_to_tool_live_probe": {
+    "passed": 2,
+    "total": 2,
+    "cjk_leaks": 0,
+    "details": [
+      {
+        "idx": 0,
+        "ok": true,
+        "has_reasoning": false,
+        "reasoning_chars": 0,
+        "tool_calls": 2,
+        "cjk": 0
+      },
+      {
+        "idx": 1,
+        "ok": true,
+        "has_reasoning": false,
+        "reasoning_chars": 0,
+        "tool_calls": 2,
+        "cjk": 0
+      }
+    ]
+  },
+  "wal_poison_bisection_nc": {
+    "status": "PASS",
+    "window_w": 16,
+    "poison_batch_idx": 11,
+    "isolated_batch_idx": 11,
+    "bisection_probes": 4,
+    "n3a_quarantined_trit": 2,
+    "n5_restore_memcmp_zero": true
+  },
+  "k4_n5_lookahead_soup": {
+    "base_anchors_passed": 3,
+    "selected_winner": "k3_blend_0.85x",
+    "candidates": [
+      {
+        "candidate": "k1_blend_0.35x",
+        "delta_mult": 0.35,
+        "frontier_passed": 2,
+        "frontier_total": 4
+      },
+      {
+        "candidate": "k2_blend_0.65x",
+        "delta_mult": 0.65,
+        "frontier_passed": 2,
+        "frontier_total": 4
+      },
+      {
+        "candidate": "k3_blend_0.85x",
+        "delta_mult": 0.85,
+        "frontier_passed": 3,
+        "frontier_total": 4
+      },
+      {
+        "candidate": "k4_full_1.00x",
+        "delta_mult": 1.0,
+        "frontier_passed": 2,
+        "frontier_total": 4
+      }
+    ]
+  },
+  "hwm1_tamper_and_hotswap": {
+    "tamper_refused": "128/128",
+    "caught": 128,
+    "hot_swap_ms": 0.477,
+    "remount_ok": true
+  },
+  "strict_24task_ab_shootout": {
+    "heldout_tasks_evaluated": 24,
+    "arm_a_base": {
+      "arm": "arm_a_base_v3_strict_24",
+      "strict_openevals": true,
+      "batched_b4_waves": 30,
+      "swe_passed": 8,
+      "swe_total": 12,
+      "swe_pct": 66.67,
+      "swe_ci95": [
+        39.06,
+        86.19
+      ],
+      "terminal_passed": 11,
+      "terminal_total": 12,
+      "terminal_pct": 91.67,
+      "terminal_ci95": [
+        64.61,
+        98.51
+      ],
+      "total_passed": 19,
+      "total_tasks": 24,
+      "combined_index_50_50": 79.17,
+      "total_ci95": [
+        59.53,
+        90.76
+      ],
+      "total_gen_tokens": 12423,
+      "agg_decode_tok_s": 28.36,
+      "end_to_end_tok_s": 18.76,
+      "cjk_leaks": 0,
+      "anchors": {
+        "passed": 3,
+        "total": 4,
+        "cjk_leaks": 0,
+        "details": [
+          {
+            "id": "math_17x23",
+            "ok": true,
+            "cjk": 0,
+            "preview": "391"
+          },
+          {
+            "id": "fact_france",
+            "ok": true,
+            "cjk": 0,
+            "preview": "Paris"
+          },
+          {
+            "id": "pow2_10",
+            "ok": true,
+            "cjk": 0,
+            "preview": "1024"
+          },
+          {
+            "id": "terminus2_json",
+            "ok": false,
+            "cjk": 0,
+            "preview": "{\n  \"analysis\": \"The task is to create a file named hi.txt in the /app directory. This requires ensuring the directory e"
+          }
+        ]
+      },
+      "wall_s": 662.18,
+      "tasks": [
+        {
+          "task_id": "swe_py_07_ini_parser",
+          "category": "swe",
+          "language": "python",
+          "passed": false,
+          "turns_used": 1,
+          "total_tool_calls": 0,
+          "valid_tool_calls": 0,
+          "cjk_leaks": 0,
+          "verify_msg": "Traceback (most recent call last):\n  File \"/tmp/p4_b4_swe_py_07_ini_parser_pnc_4ty5/test_cfg.py\", line 8, in <module>\n  "
+        },
+        {
+          "task_id": "swe_py_08_hunk_patcher",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": "PASS"
+        },
+        {
+          "task_id": "swe_py_09_dijkstra_zero",
+          "category": "swe",
+          "language": "python",
+          "passed": false,
+          "turns_used": 2,
+          "total_tool_calls": 1,
+          "valid_tool_calls": 1,
+          "cjk_leaks": 0,
+          "verify_msg": "wrong dists: {'A': 0, 'B': 10, 'C': 1, 'D': 1}"
+        },
+        {
+          "task_id": "swe_py_10_cron_field",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 4,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": "PASS"
+        },
+        {
+          "task_id": "swe_js_06_qs_parse",
+          "category": "swe",
+          "language": "javascript",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0,
+          "verify_msg": "PASS"
+        },
+        {
+          "task_id": "swe_js_07_emitter",
+          "category": "swe",
+          "language": "javascript",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": "PASS"
+        },
+        {
+          "task_id": "swe_js_08_canonical_json",
+          "category": "swe",
+          "language": "javascript",
+          "passed": true,
+          "turns_used": 3,
+          "total_tool_calls": 2,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0,
+          "verify_msg": "PASS"
+        },
+        {
+          "task_id": "swe_go_05_etag_match",
+          "category": "swe",
+          "language": "go",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 6,
+          "valid_tool_calls": 5,
+          "cjk_leaks": 0,
+          "verify_msg": "ok  \texample.com/etag\t0.002s"
+        },
+        {
+          "task_id": "swe_go_06_natural_sort",
+          "category": "swe",
+          "language": "go",
+          "passed": false,
+          "turns_used": 1,
+          "total_tool_calls": 0,
+          "valid_tool_calls": 0,
+          "cjk_leaks": 0,
+          "verify_msg": "--- FAIL: TestNaturalLess (0.00s)\n    natsort_test.go:7: got [shard1.bin shard10.bin shard2.bin shard20.bin] want [shard"
+        },
+        {
+          "task_id": "swe_rs_05_bitset",
+          "category": "swe",
+          "language": "rust",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 4,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": "running 1 test\ntest test_bitset_range ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+        },
+        {
+          "task_id": "swe_rs_06_path_norm",
+          "category": "swe",
+          "language": "rust",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": "running 1 test\ntest test_norm ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finish"
+        },
+        {
+          "task_id": "swe_c_06_utf8_count",
+          "category": "swe",
+          "language": "c",
+          "passed": false,
+          "turns_used": 1,
+          "total_tool_calls": 0,
+          "valid_tool_calls": 0,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_25_eval_p95_latency",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_26_eval_git_merge",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_27_eval_csv_repair",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 2,
+          "total_tool_calls": 1,
+          "valid_tool_calls": 1,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_28_eval_dangling_links",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 5,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_29_eval_static_lib",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 4,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_30_eval_manifest",
+          "category": "terminal",
+          "language": "bash",
+          "passed": false,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    import hashlib,json; d=json.load(open('man"
+        },
+        {
+          "task_id": "term_31_eval_csv_join",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_32_eval_bash_sort",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 4,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_33_eval_ini_to_json",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 3,
+          "total_tool_calls": 2,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_34_eval_port_swap",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_35_eval_repack_clean",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_36_eval_error_codes",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 3,
+          "total_tool_calls": 2,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        }
+      ]
+    },
+    "arm_b_rlvr_v3_omnibus": {
+      "arm": "arm_b_rlvr_v3_omnibus_strict_24",
+      "strict_openevals": true,
+      "batched_b4_waves": 27,
+      "swe_passed": 7,
+      "swe_total": 12,
+      "swe_pct": 58.33,
+      "swe_ci95": [
+        31.95,
+        80.67
+      ],
+      "terminal_passed": 11,
+      "terminal_total": 12,
+      "terminal_pct": 91.67,
+      "terminal_ci95": [
+        64.61,
+        98.51
+      ],
+      "total_passed": 18,
+      "total_tasks": 24,
+      "combined_index_50_50": 75.0,
+      "total_ci95": [
+        55.1,
+        88.0
+      ],
+      "total_gen_tokens": 11118,
+      "agg_decode_tok_s": 32.4,
+      "end_to_end_tok_s": 24.09,
+      "cjk_leaks": 0,
+      "anchors": {
+        "passed": 3,
+        "total": 4,
+        "cjk_leaks": 0,
+        "details": [
+          {
+            "id": "math_17x23",
+            "ok": true,
+            "cjk": 0,
+            "preview": "391"
+          },
+          {
+            "id": "fact_france",
+            "ok": true,
+            "cjk": 0,
+            "preview": "Paris"
+          },
+          {
+            "id": "pow2_10",
+            "ok": true,
+            "cjk": 0,
+            "preview": "1024"
+          },
+          {
+            "id": "terminus2_json",
+            "ok": false,
+            "cjk": 0,
+            "preview": "{\"analysis\":\"The user wants a JSON response with the keys 'analysis', 'plan', and 'commands' to create the file /app/hi."
+          }
+        ]
+      },
+      "wall_s": 461.6,
+      "tasks": [
+        {
+          "task_id": "swe_py_07_ini_parser",
+          "category": "swe",
+          "language": "python",
+          "passed": false,
+          "turns_used": 1,
+          "total_tool_calls": 0,
+          "valid_tool_calls": 0,
+          "cjk_leaks": 0,
+          "verify_msg": "Traceback (most recent call last):\n  File \"/tmp/p4_b4_swe_py_07_ini_parser_6rayvn40/test_cfg.py\", line 8, in <module>\n  "
+        },
+        {
+          "task_id": "swe_py_08_hunk_patcher",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 6,
+          "valid_tool_calls": 5,
+          "cjk_leaks": 0,
+          "verify_msg": "PASS"
+        },
+        {
+          "task_id": "swe_py_09_dijkstra_zero",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 5,
+          "cjk_leaks": 0,
+          "verify_msg": "PASS"
+        },
+        {
+          "task_id": "swe_py_10_cron_field",
+          "category": "swe",
+          "language": "python",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 5,
+          "cjk_leaks": 0,
+          "verify_msg": "PASS"
+        },
+        {
+          "task_id": "swe_js_06_qs_parse",
+          "category": "swe",
+          "language": "javascript",
+          "passed": true,
+          "turns_used": 3,
+          "total_tool_calls": 2,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0,
+          "verify_msg": "PASS"
+        },
+        {
+          "task_id": "swe_js_07_emitter",
+          "category": "swe",
+          "language": "javascript",
+          "passed": false,
+          "turns_used": 1,
+          "total_tool_calls": 0,
+          "valid_tool_calls": 0,
+          "cjk_leaks": 0,
+          "verify_msg": "[ 'f1:1', 'f2:1', 'f3:1', 'f1:2', 'f2:2', 'f3:2' ]"
+        },
+        {
+          "task_id": "swe_js_08_canonical_json",
+          "category": "swe",
+          "language": "javascript",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": "PASS"
+        },
+        {
+          "task_id": "swe_go_05_etag_match",
+          "category": "swe",
+          "language": "go",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": "ok  \texample.com/etag\t(cached)"
+        },
+        {
+          "task_id": "swe_go_06_natural_sort",
+          "category": "swe",
+          "language": "go",
+          "passed": false,
+          "turns_used": 1,
+          "total_tool_calls": 0,
+          "valid_tool_calls": 0,
+          "cjk_leaks": 0,
+          "verify_msg": "--- FAIL: TestNaturalLess (0.00s)\n    natsort_test.go:7: got [shard1.bin shard10.bin shard2.bin shard20.bin] want [shard"
+        },
+        {
+          "task_id": "swe_rs_05_bitset",
+          "category": "swe",
+          "language": "rust",
+          "passed": true,
+          "turns_used": 3,
+          "total_tool_calls": 2,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0,
+          "verify_msg": "running 1 test\ntest test_bitset_range ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+        },
+        {
+          "task_id": "swe_rs_06_path_norm",
+          "category": "swe",
+          "language": "rust",
+          "passed": false,
+          "turns_used": 2,
+          "total_tool_calls": 1,
+          "valid_tool_calls": 1,
+          "cjk_leaks": 0,
+          "verify_msg": "running 1 test\ntest test_norm ... FAILED\n\nfailures:\n\n---- test_norm stdout ----\n\nthread 'test_norm' (607) panicked at li"
+        },
+        {
+          "task_id": "swe_c_06_utf8_count",
+          "category": "swe",
+          "language": "c",
+          "passed": false,
+          "turns_used": 1,
+          "total_tool_calls": 0,
+          "valid_tool_calls": 0,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_25_eval_p95_latency",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 3,
+          "total_tool_calls": 2,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_26_eval_git_merge",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 4,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_27_eval_csv_repair",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 4,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_28_eval_dangling_links",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 5,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_29_eval_static_lib",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 3,
+          "total_tool_calls": 2,
+          "valid_tool_calls": 2,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_30_eval_manifest",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 5,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_31_eval_csv_join",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 5,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_32_eval_bash_sort",
+          "category": "terminal",
+          "language": "bash",
+          "passed": false,
+          "turns_used": 1,
+          "total_tool_calls": 0,
+          "valid_tool_calls": 0,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_33_eval_ini_to_json",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 4,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_34_eval_port_swap",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 4,
+          "total_tool_calls": 3,
+          "valid_tool_calls": 3,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_35_eval_repack_clean",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 5,
+          "valid_tool_calls": 4,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        },
+        {
+          "task_id": "term_36_eval_error_codes",
+          "category": "terminal",
+          "language": "bash",
+          "passed": true,
+          "turns_used": 5,
+          "total_tool_calls": 6,
+          "valid_tool_calls": 6,
+          "cjk_leaks": 0,
+          "verify_msg": ""
+        }
+      ]
+    },
+    "delta_combined_pts": -4.17,
+    "delta_swe_pts": -8.34,
+    "delta_terminal_pts": 0.0,
+    "anchor_non_regression": true
+  },
+  "gpu_vram_mib": {
+    "total_used_mib": 7721.0,
+    "engine_used_mib": 6504.0
+  },
+  "host_swap_kb": 0,
+  "total_wall_s": 1160.08
+}

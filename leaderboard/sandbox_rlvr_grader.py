@@ -178,7 +178,7 @@ def execute_sandbox_tool(workdir: Path, name: str, arguments: dict[str, Any]) ->
         rel = str(arguments.get("path", "")).strip()
         content = str(arguments.get("content", ""))
         p = _safe_resolve(workdir, rel)
-        if p is None:
+        if not rel or p is None or p.is_dir():
             return False, f"ERROR: invalid path: {rel}"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
