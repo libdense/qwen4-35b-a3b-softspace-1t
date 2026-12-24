@@ -1,0 +1,138 @@
+{
+  "wave": "P5-openevals-presubmission-cert",
+  "status": "PASS",
+  "strict_openevals": true,
+  "published": false,
+  "track_a_merge_export": {
+    "wave": "LB4",
+    "status": "PASS",
+    "published": false,
+    "peft_export": {
+      "peft_dir": "p5_rlvr_v2_peft_export",
+      "tensor_count": 160,
+      "nonzero_b_sites": 32,
+      "imp3_mac32": "0x9d1e93dc"
+    },
+    "merge_exactness_self_test": {
+      "status": "PASS",
+      "tested_layer": 39,
+      "merged_tensors": 1,
+      "max_abs_forward_err": 1.9073486328125e-06,
+      "threshold": 0.0001
+    },
+    "full_shard_merge": {
+      "skipped": true,
+      "reason": "local dry-run staging only"
+    }
+  },
+  "upstream_probe_chat": {
+    "apply_template_ok": true,
+    "turns_count": 4,
+    "all_turns_parse": true,
+    "zero_think_tag_in_content": true,
+    "turns": [
+      {
+        "label": "turn1#1",
+        "seconds": 7.1,
+        "finish": "stop",
+        "completion_tokens": 207,
+        "reasoning_chars": 154,
+        "content_chars": 514,
+        "parses": true,
+        "think_tag_in_content": false
+      },
+      {
+        "label": "turn1#2",
+        "seconds": 8.6,
+        "finish": "stop",
+        "completion_tokens": 280,
+        "reasoning_chars": 332,
+        "content_chars": 551,
+        "parses": true,
+        "think_tag_in_content": false
+      },
+      {
+        "label": "turn1#3",
+        "seconds": 6.3,
+        "finish": "stop",
+        "completion_tokens": 207,
+        "reasoning_chars": 154,
+        "content_chars": 514,
+        "parses": true,
+        "think_tag_in_content": false
+      },
+      {
+        "label": "turn2",
+        "seconds": 7.9,
+        "finish": "stop",
+        "completion_tokens": 208,
+        "reasoning_chars": 194,
+        "content_chars": 506,
+        "parses": true,
+        "think_tag_in_content": false
+      }
+    ],
+    "wall_s": 30.04
+  },
+  "n_concurrent_4_burst": {
+    "passed": true,
+    "wall_s": 3.23,
+    "items": [
+      {
+        "ok": true,
+        "cjk": 0,
+        "think_leak": false,
+        "preview": "391"
+      },
+      {
+        "ok": true,
+        "cjk": 0,
+        "think_leak": false,
+        "preview": "Paris"
+      },
+      {
+        "ok": true,
+        "cjk": 0,
+        "think_leak": false,
+        "preview": "1024"
+      },
+      {
+        "ok": true,
+        "cjk": 0,
+        "think_leak": false,
+        "preview": "```bash\nls -la\n``` \n\n**Explanation:**\n- `ls` \u2014 the list command\n- `-l` \u2014 long format (shows permissi"
+      }
+    ]
+  },
+  "pi_1_10_0_sse_wire_smoke": {
+    "passed": true,
+    "turn1": {
+      "sse_done": true,
+      "chunk_count": 4,
+      "usage_seen": true,
+      "content": "",
+      "reasoning_chars": 64,
+      "tool_calls_count": 1,
+      "think_tag_in_content": false
+    },
+    "turn2": {
+      "sse_done": true,
+      "chunk_count": 4,
+      "usage_seen": true,
+      "content": "The command ran successfully and printed:\n\n```\npi_smoke_ok\n```",
+      "reasoning_chars": 41,
+      "tool_calls_count": 0,
+      "think_tag_in_content": false
+    }
+  },
+  "peak_gpu_vram_mib": 6616.0,
+  "vram_under_6800_mib": true,
+  "host_swap_kb": 0,
+  "server_metrics_summary": {
+    "mlora_mounted": true,
+    "requests_served": 10,
+    "total_cjk_leaks": 0,
+    "coalesced_waves": 1
+  },
+  "wall_s": 58.08
+}
