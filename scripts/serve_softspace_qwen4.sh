@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # serve_softspace_qwen4.sh - Exact harbor-hf-jobs / Pi 1.10.0 orchestrator script
-# Mirrors NielsRogge/harbor-hf-jobs/scripts/serve_{llama,vllm,tabby}.sh for qwen4-35b-a3b-softspace-1t.
+# Engine/Harness: jolt (Pure-Softspace C11/CUDA sm_75/sm_86 + compute_86 PTX)
+# Default model: qwen4-35b-a3b-softspace-1t-shadow
 # Defaults to --strict-openevals (0 prompt mutation, 0 shadow sandbox, 0 hidden retries, 1 pass/turn).
+# Note: "-shadow" refers to offline N4 Full-H32 FP32 shadow-master weight baking; server-side shadow
+# execution is strictly disabled under --strict-openevals.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,10 +20,13 @@ if [[ "${SERVE_EXPOSED:-0}" == "1" ]]; then
 fi
 
 BINARY="${SOFTSPACE_QWEN4_BIN:-${SOFTSPACE_REPO}/bin/qwen4_swarm_cuda}"
-MODEL_DIR="${SOFTSPACE_QWEN4_MODEL_DIR:?Set SOFTSPACE_QWEN4_MODEL_DIR to Qwen4 config/tokenizer dir}"
-PACK_FILE="${SOFTSPACE_QWEN4_PACK_FILE:?Set SOFTSPACE_QWEN4_PACK_FILE to qwen4_q8_softspace.bin or pulsar_pbit pack}"
+MODEL_ID="${MODEL_ID:-qwen4-35b-a3b-softspace-1t-shadow}"
+HF_BASE_REPO="${HF_BASE_REPO:-Qwen/Qwen4-35B-A3B}"
+HF_SHADOW_REPO="${HF_SHADOW_REPO:-}"
+MODEL_CACHE_ROOT="${MODEL_CACHE_ROOT:-/tmp/softspace-models}"
+MODEL_DIR="${SOFTSPACE_QWEN4_MODEL_DIR:-${MODEL_CACHE_ROOT}/Qwen__Qwen4-35B-A3B}"
+PACK_FILE="${SOFTSPACE_QWEN4_PACK_FILE:-${MODEL_CACHE_ROOT}/qwen4_q8_softspace.bin}"
 MLORA_PATH="${SOFTSPACE_QWEN4_MLORA:-}"
-MODEL_ID="${MODEL_ID:-qwen4-35b-a3b-softspace-1t}"
 STRICT_OPENEVALS="${STRICT_OPENEVALS:-1}"
 KV_Q8_MULTI="${KV_Q8_MULTI:-1}"
 COALESCE_MS="${COALESCE_MS:-15}"
@@ -29,6 +35,40 @@ MAX_PREFILL="${SOFTSPACE_MAX_PREFILL:-16384}"
 MAX_SEQ="${SOFTSPACE_MAX_SEQ:-20480}"
 SPEC_DRAFT_K="${SPEC_DRAFT_K:-0}"
 NVME_STREAM="${NVME_STREAM:-0}"
+
+# Hands-free HF Jobs bootstrap: download base weights & optional 7.6 MiB N2 shadow cartridge if absent
+if [[ ! -f "${MODEL_DIR}/config.json" ]]; then
+    echo "[serve_softspace_qwen4] Downloading ${HF_BASE_REPO} -> ${MODEL_DIR}..." >&2
+    mkdir -p "${MODEL_DIR}"
+    if command -v hf >/dev/null 2>&1; then
+        hf download "${HF_BASE_REPO}" --local-dir "${MODEL_DIR}" >&2
+    elif command -v huggingface-cli >/dev/null 2>&1; then
+        huggingface-cli download "${HF_BASE_REPO}" --local-dir "${MODEL_DIR}" >&2
+    else
+        python3 -B -O "${SOFTSPACE_REPO}/scripts/download_weights.py" --out "${MODEL_DIR}" >&2
+    fi
+fi
+
+if [[ -z "${MLORA_PATH}" ]]; then
+    if [[ -f "${SOFTSPACE_REPO}/cartridges/qwen4_openevals_6crystal_unified.mlora.hwm1" ]]; then
+        MLORA_PATH="${SOFTSPACE_REPO}/cartridges/qwen4_openevals_6crystal_unified.mlora.hwm1"
+    elif [[ -n "${HF_SHADOW_REPO}" ]] && command -v hf >/dev/null 2>&1; then
+        mkdir -p "${MODEL_CACHE_ROOT}/shadow"
+        hf download "${HF_SHADOW_REPO}" qwen4_openevals_6crystal_unified.mlora.hwm1 --local-dir "${MODEL_CACHE_ROOT}/shadow" >&2
+        MLORA_PATH="${MODEL_CACHE_ROOT}/shadow/qwen4_openevals_6crystal_unified.mlora.hwm1"
+    fi
+fi
+
+if [[ ! -f "${PACK_FILE}" ]]; then
+    if [[ -n "${HF_SHADOW_REPO}" ]] && command -v hf >/dev/null 2>&1; then
+        echo "[serve_softspace_qwen4] Downloading packed Q8 slab from ${HF_SHADOW_REPO}..." >&2
+        hf download "${HF_SHADOW_REPO}" qwen4_q8_softspace.bin --local-dir "$(dirname "${PACK_FILE}")" >&2 || true
+    fi
+    if [[ ! -f "${PACK_FILE}" ]]; then
+        echo "ERROR: Packed slab not found at ${PACK_FILE}. Set SOFTSPACE_QWEN4_PACK_FILE or HF_SHADOW_REPO." >&2
+        exit 2
+    fi
+fi
 
 # Auto-scale VRAM cache & precision for 8 GB consumer GPUs vs 96-141 GB cloud GPUs (H200 / RTX PRO 6000)
 GPU_TOTAL_MB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -dc '0-9' || echo 8192)"
@@ -50,7 +90,7 @@ fi
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader || true
 
 if [[ ! -x "${BINARY}" || ! -f "${SOFTSPACE_REPO}/bin/libpulsar_pod.so" ]]; then
-    echo "[serve_softspace_qwen4] Building Pure-Softspace engine (sm_75/sm_86 + compute_86 PTX)..." >&2
+    echo "[serve_softspace_qwen4] Building jolt engine (sm_75/sm_86 + compute_86 PTX)..." >&2
     make -C "${SOFTSPACE_REPO}" pulsar cuda >&2
 fi
 
@@ -93,7 +133,7 @@ export OMP_WAIT_POLICY="${OMP_WAIT_POLICY:-PASSIVE}"
 
 # Standalone daemon mode when RUN_BENCHMARK=0 (or no harbor-hf-jobs run_benchmark.sh present)
 if [[ "${RUN_BENCHMARK:-1}" == "0" ]] || [[ ! -f "${HARBOR_ROOT}/scripts/run_benchmark.sh" && "${LLAMA_BENCH:-0}" != "1" ]]; then
-    echo "[serve_softspace_qwen4] MODEL_BASE_URL=http://${HOST}:${PORT}/v1 (strict_openevals=${STRICT_OPENEVALS}, vram_cache_mb=${VRAM_CACHE_MB})" >&2
+    echo "[serve_softspace_qwen4] PROVIDER=jolt MODEL_ID=${MODEL_ID} MODEL_BASE_URL=http://${HOST}:${PORT}/v1 (strict_openevals=${STRICT_OPENEVALS}, vram_cache_mb=${VRAM_CACHE_MB})" >&2
     exec python3 -B -O "${SOFTSPACE_REPO}/gateway/qwen4_openai_harbor_server.py" "${ARGS[@]}"
 fi
 
@@ -105,7 +145,7 @@ trap 'kill "${SERVER_PID}" 2>/dev/null || true' EXIT
 health() {
     python3 -B -O -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PORT}/health', timeout=5)" 2>/dev/null
 }
-echo "[serve_softspace_qwen4] Waiting for server (pid=${SERVER_PID}, port=${PORT}, strict=${STRICT_OPENEVALS}, vram=${VRAM_CACHE_MB}MB)" >&2
+echo "[serve_softspace_qwen4] Waiting for jolt server (pid=${SERVER_PID}, port=${PORT}, model=${MODEL_ID}, strict=${STRICT_OPENEVALS}, vram=${VRAM_CACHE_MB}MB)" >&2
 for _ in $(seq 1 180); do
     if health; then break; fi
     if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
@@ -117,7 +157,7 @@ for _ in $(seq 1 180); do
 done
 health || { echo "[serve_softspace_qwen4] Not healthy after 360s" >&2; tail -60 "${LOG}" >&2; exit 1; }
 
-export MODEL_BASE_URL="http://127.0.0.1:${PORT}/v1" MODEL_ID="${MODEL_ID}" PROVIDER="softspace"
+export MODEL_BASE_URL="http://127.0.0.1:${PORT}/v1" MODEL_ID="${MODEL_ID}" PROVIDER="jolt"
 export PATH="${HARBOR_VENV:+${HARBOR_VENV}/bin:}${PATH}"
 
 if [[ "${LLAMA_BENCH:-0}" == "1" ]]; then

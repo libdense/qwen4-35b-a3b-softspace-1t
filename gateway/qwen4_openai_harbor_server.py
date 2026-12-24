@@ -1125,7 +1125,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--model-dir", required=True, help="Directory with Qwen4 config.json and tiktoken.model")
     ap.add_argument("--pack-file", required=True, help="Path to qwen4_q8_softspace.bin packed weights")
     ap.add_argument("--mlora", default="", help="Optional Tier-1 .mlora.hwm1 cartridge to mount at startup")
-    ap.add_argument("--model-id", default="qwen4-35b-a3b-softspace-1t", help="Served OpenAI model ID")
+    ap.add_argument("--model-id", default="qwen4-35b-a3b-softspace-1t-shadow", help="Served OpenAI model ID")
     ap.add_argument("--host", default="127.0.0.1", help="Bind host (0.0.0.0 when SERVE_EXPOSED=1)")
     ap.add_argument("--port", type=int, default=8080, help="HTTP port")
     ap.add_argument("--vram-cache-mb", type=int, default=1400, help="GPU hot expert cache size in MiB")

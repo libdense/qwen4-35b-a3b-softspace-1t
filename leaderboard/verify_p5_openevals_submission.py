@@ -186,7 +186,7 @@ def main() -> int:
         "--mlora",
         args.mlora,
         "--model-id",
-        "qwen4-35b-a3b-softspace-1t-6crystal",
+        "qwen4-35b-a3b-softspace-1t-shadow",
         "--host",
         "127.0.0.1",
         "--port",

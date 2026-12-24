@@ -8,10 +8,10 @@
     "status": "PASS",
     "published": false,
     "peft_export": {
-      "peft_dir": "p5_peft_export",
+      "peft_dir": "p5_shadow_peft_export",
       "tensor_count": 160,
       "nonzero_b_sites": 32,
-      "imp3_mac32": "0x15a9b727"
+      "imp3_mac32": "0x9b1d8108"
     },
     "merge_exactness_self_test": {
       "status": "PASS",
@@ -33,50 +33,50 @@
     "turns": [
       {
         "label": "turn1#1",
-        "seconds": 7.0,
+        "seconds": 6.7,
         "finish": "stop",
         "completion_tokens": 207,
-        "reasoning_chars": 172,
+        "reasoning_chars": 154,
         "content_chars": 514,
         "parses": true,
         "think_tag_in_content": false
       },
       {
         "label": "turn1#2",
-        "seconds": 6.2,
+        "seconds": 5.8,
         "finish": "stop",
-        "completion_tokens": 214,
-        "reasoning_chars": 172,
-        "content_chars": 540,
+        "completion_tokens": 208,
+        "reasoning_chars": 156,
+        "content_chars": 523,
         "parses": true,
         "think_tag_in_content": false
       },
       {
         "label": "turn1#3",
-        "seconds": 6.2,
+        "seconds": 5.8,
         "finish": "stop",
-        "completion_tokens": 214,
-        "reasoning_chars": 172,
-        "content_chars": 540,
+        "completion_tokens": 208,
+        "reasoning_chars": 156,
+        "content_chars": 523,
         "parses": true,
         "think_tag_in_content": false
       },
       {
         "label": "turn2",
-        "seconds": 4.4,
+        "seconds": 5.9,
         "finish": "stop",
-        "completion_tokens": 109,
-        "reasoning_chars": 159,
-        "content_chars": 286,
+        "completion_tokens": 152,
+        "reasoning_chars": 294,
+        "content_chars": 330,
         "parses": true,
         "think_tag_in_content": false
       }
     ],
-    "wall_s": 23.81
+    "wall_s": 24.39
   },
   "n_concurrent_4_burst": {
     "passed": true,
-    "wall_s": 3.36,
+    "wall_s": 3.12,
     "items": [
       {
         "ok": true,
@@ -120,12 +120,12 @@
       "chunk_count": 4,
       "usage_seen": true,
       "content": "The command ran successfully and printed:\n\n```\npi_smoke_ok\n```",
-      "reasoning_chars": 54,
+      "reasoning_chars": 41,
       "tool_calls_count": 0,
       "think_tag_in_content": false
     }
   },
-  "peak_gpu_vram_mib": 6531.0,
+  "peak_gpu_vram_mib": 6515.0,
   "vram_under_6800_mib": true,
   "host_swap_kb": 0,
   "server_metrics_summary": {
@@ -134,5 +134,5 @@
     "total_cjk_leaks": 0,
     "coalesced_waves": 1
   },
-  "wall_s": 54.78
+  "wall_s": 52.08
 }

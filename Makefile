@@ -39,7 +39,7 @@ bin/test_pulsar_ipr_bridge: engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/
 	@mkdir -p bin
 	$(CC) $(PULSAR_CFLAGS) -Iengines/pulsar_pod -Iengines/pulsar_pod/include engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/pulsar_pod/pulsar_ipr_bridge.c engines/pulsar_pod/sc_patch_mutator.c engines/pulsar_pod/sc_hyper_patch_search.c $(PULSAR_SRC) -o $@
 
-bin/qwen4_swarm_cuda: engines/qwen4_1t/qwen4_swarm_cuda.cu engines/qwen4_1t/kv_cavity_o1.cuh engines/qwen4_1t/hwm1_n2_mlora.cuh engines/qwen4_1t/qwen4_hwm1_state_table.h engines/qwen4_1t/qwen4_q2lm_kernels.cuh engines/qwen4_1t/qwen4_wmma_prefill.cuh engines/qwen4_1t/qwen4_entropy_tree.cuh bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o
+bin/qwen4_swarm_cuda: engines/qwen4_1t/qwen4_swarm_cuda.cu engines/qwen4_1t/kv_cavity_o1.cuh engines/qwen4_1t/hwm1_n2_mlora.cuh engines/qwen4_1t/qwen4_hwm1_state_table.h engines/qwen4_1t/qwen4_q2lm_kernels.cuh engines/qwen4_1t/qwen4_wmma_prefill.cuh engines/qwen4_1t/qwen4_entropy_tree.cuh engines/qwen4_1t/qwen4_mlora_train_n4.cuh bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o
 	@mkdir -p bin
 	$(NVCC) $(NVCC_CCBIN) -std=c++17 -O3 -gencode arch=compute_86,code=sm_86 -gencode arch=compute_86,code=compute_86 --fmad=false -Iengines/qwen4_1t $< bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o -lcublas -Xlinker -lpthread -lm -o $@
 

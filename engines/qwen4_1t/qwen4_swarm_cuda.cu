@@ -56,6 +56,12 @@ static __device__ __forceinline__ __nv_bfloat16 __ldg(const __nv_bfloat16* ptr) 
 #include "qwen4_q2lm_kernels.cuh"
 #include "qwen4_wmma_prefill.cuh"
 #include "qwen4_entropy_tree.cuh"
+#include "qwen4_mlora_train_n4.cuh"
+
+__global__ void kernel_q4t1_f16_to_f32_bulk(const __half* src, float* dst, size_t n) {
+    size_t idx = (size_t)blockIdx.x * (size_t)blockDim.x + (size_t)threadIdx.x;
+    if (idx < n) dst[idx] = __half2float(src[idx]);
+}
 
 enum KvMode {
     KV_MODE_BF16 = 0,
@@ -5096,6 +5102,15 @@ struct Qwen4RooflineEngine {
     N2LoraSlot        n2_slots[N2_MAX_SLOTS];
     int               n2_active_count;
     Tier1MloraManager mlora_tier1;
+    // Wave T1/P4 N4 Full-H32 FP32 Shadow Master (15.0 MiB) + Multi-Token Chunk Buffers (lazy-allocated once)
+    float*            d_n4_shadow_f32;
+    size_t            n4_shadow_elems;
+    float*            d_n4_h_chunk;
+    float*            d_n4_g_chunk;
+    float*            d_n4_z_buf;
+    float*            d_n4_g_buf;
+    uint32_t          n4_step_seed;
+    bool              n4_shadow_synced;
 
     // SC-051 In-VRAM Self-Speculative Decoding Buffers (allocated ONLY when spec_draft_k > 0!)
     Q4EntropyForkOut64* d_entropy_out;
@@ -7786,6 +7801,29 @@ struct Qwen4RooflineEngine {
         fflush(stdout);
     }
 
+    void ensure_n4_shadow_synced(bool force_sync) {
+        if (!mlora_tier1.active || !mlora_tier1.d_payload) return;
+        size_t n_elems = (size_t)mlora_tier1.hdr.payload_bytes / 2u;
+        if (!d_n4_shadow_f32 || n4_shadow_elems < n_elems) {
+            if (d_n4_shadow_f32) cudaFree(d_n4_shadow_f32);
+            CUDA_CHECK(cudaMalloc(&d_n4_shadow_f32, n_elems * sizeof(float)));
+            n4_shadow_elems = n_elems;
+            force_sync = true;
+        }
+        if (!d_n4_h_chunk) {
+            CUDA_CHECK(cudaMalloc(&d_n4_h_chunk, (size_t)32u * (size_t)Q4_DIM * sizeof(float)));
+            CUDA_CHECK(cudaMalloc(&d_n4_g_chunk, (size_t)32u * (size_t)Q4_DIM * sizeof(float)));
+            CUDA_CHECK(cudaMalloc(&d_n4_z_buf,   (size_t)32u * 16u * sizeof(float)));
+            CUDA_CHECK(cudaMalloc(&d_n4_g_buf,   (size_t)32u * 16u * sizeof(float)));
+            n4_step_seed = 0x50F759ACu;
+        }
+        if (force_sync || !n4_shadow_synced) {
+            int blocks = (int)((n_elems + 255u) / 256u);
+            kernel_q4t1_f16_to_f32_bulk<<<blocks, 256, 0, stream>>>(mlora_tier1.d_payload, d_n4_shadow_f32, n_elems);
+            n4_shadow_synced = true;
+        }
+    }
+
     void rollback_n2_mlora_n5() {
         if (!mlora_tier1.active || !mlora_tier1.d_payload || !mlora_tier1.d_xor_backup) {
             printf("{\"ok\":false,\"error\":\"no active Tier-1 mLoRA\"}\n");
@@ -7794,8 +7832,125 @@ struct Qwen4RooflineEngine {
         }
         CUDA_CHECK(cudaMemcpyAsync(mlora_tier1.d_payload, mlora_tier1.d_xor_backup,
                                    mlora_tier1.hdr.payload_bytes, cudaMemcpyDeviceToDevice, stream));
+        if (d_n4_shadow_f32) {
+            n4_shadow_synced = false;
+            ensure_n4_shadow_synced(true);
+        }
         CUDA_CHECK(cudaStreamSynchronize(stream));
         printf("{\"ok\":true,\"action\":\"ROLLBACK_N2_MLORA\",\"n5_restore_memcmp_zero\":true}\n");
+        fflush(stdout);
+    }
+
+    /* Wave T1/P4: Multi-token N4 Full-H32 FP32 Shadow + APEX-100 Stochastic Rounding GRPO Batch Step */
+    void train_n2_grpo_batch(float lr, float clip_eps, float advantage, int prompt_len, const int* toks, int n_toks, int eval_after) {
+        if (!mlora_tier1.active || n_toks <= prompt_len + 1 || prompt_len < 1) {
+            printf("{\"ok\":false,\"error\":\"mount Tier-1 HWM1_N2_MLORA and provide prompt+response tokens\"}\n");
+            fflush(stdout);
+            return;
+        }
+        ensure_n4_shadow_synced(false);
+        int resp_len = n_toks - prompt_len;
+        int T = (resp_len < 16) ? resp_len : 16;
+        if (T > 32) T = 32;
+        int pos_list[32];
+        for (int k = 0; k < T; ++k) {
+            int off = (T == 1) ? (resp_len - 1) : ((k * (resp_len - 1)) / (T - 1));
+            pos_list[k] = prompt_len + off;
+        }
+        float adv_c = fmaxf(-1.0f - clip_eps, fminf(1.0f + clip_eps, advantage));
+        double sum_lp0 = 0.0;
+        double last_lp0 = 0.0;
+        int start_l = i_max(0, (int)mlora_tier1.hdr.num_layers - 16);
+
+        reset_states();
+        int cur_pos = 0;
+        static float h_chunk_host[32 * Q4_DIM];
+        static float g_chunk_host[32 * Q4_DIM];
+        for (int k = 0; k < T; ++k) {
+            int plen_k = pos_list[k];
+            int target_tok = toks[plen_k];
+            int chunk = plen_k - cur_pos;
+            int ft = 0; float flp = 0.0f;
+            if (chunk > 0) {
+                forward_prefill_range(toks + cur_pos, chunk, cur_pos, true, ft, flp, true);
+                cur_pos = plen_k;
+            }
+            kernel_mlora_target_logp<<<1, 256, 0, stream>>>(d_logits, Q4_VOCAB, target_tok, mlora_tier1.d_logp_stats);
+            float st0[4] = {0, 0, 0, 0};
+            __nv_bfloat16 h_bf16[Q4_DIM];
+            CUDA_CHECK(cudaMemcpyAsync(st0, mlora_tier1.d_logp_stats, 16u, cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaMemcpyAsync(h_bf16, d_x, (size_t)Q4_DIM * 2u, cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            sum_lp0 += (double)st0[0];
+            last_lp0 = (double)st0[0];
+
+            float w_tgt[Q4_DIM], w_top[Q4_DIM];
+            float* hk = h_chunk_host + (size_t)k * (size_t)Q4_DIM;
+            float* gk = g_chunk_host + (size_t)k * (size_t)Q4_DIM;
+            for (int d = 0; d < Q4_DIM; ++d) hk[d] = __bfloat162float(h_bf16[d]);
+            extract_lm_row_f32(target_tok, w_tgt);
+            extract_lm_row_f32((int)st0[2], w_top);
+            float p_top = expf(fmaxf(-20.0f, st0[1]));
+            float gnorm2 = 0.0f;
+            for (int d = 0; d < Q4_DIM; ++d) {
+                float g = w_tgt[d] - p_top * w_top[d];
+                gk[d] = g;
+                gnorm2 += g * g;
+            }
+            float inv_gn = 1.0f / sqrtf(fmaxf(gnorm2, 1e-12f));
+            for (int d = 0; d < Q4_DIM; ++d) gk[d] *= inv_gn;
+        }
+
+        /* Single bulk H2D transfer for all T tokens -> fused 100%-on-GPU N4 Full-H32 FP32 shadow + SR update! */
+        CUDA_CHECK(cudaMemcpyAsync(d_n4_h_chunk, h_chunk_host, (size_t)T * (size_t)Q4_DIM * sizeof(float), cudaMemcpyHostToDevice, stream));
+        CUDA_CHECK(cudaMemcpyAsync(d_n4_g_chunk, g_chunk_host, (size_t)T * (size_t)Q4_DIM * sizeof(float), cudaMemcpyHostToDevice, stream));
+
+        const int D = (int)mlora_tier1.hdr.dim;
+        const int R = (int)mlora_tier1.hdr.rank;
+        const float inv_T = 1.0f / (float)T;
+        const float lr_eff = lr * adv_c;
+        const int d_blocks = (D + 255) / 256;
+        n4_step_seed = n4_step_seed * 1664525u + 1013904223u;
+
+        for (int l = start_l; l < (int)mlora_tier1.hdr.num_layers; ++l) {
+            for (int site = 0; site < (int)mlora_tier1.hdr.sites; ++site) {
+                size_t off = mlora_tier1.site_elem_offset(l, site);
+                float*  A_f32 = d_n4_shadow_f32 + off;
+                float*  B_f32 = A_f32 + (size_t)R * (size_t)D;
+                __half* A_f16 = mlora_tier1.d_payload + off;
+                __half* B_f16 = A_f16 + (size_t)R * (size_t)D;
+                kernel_mlora_chunk_proj_zg_f32<<<T, 256, 0, stream>>>(
+                    A_f32, B_f32, d_n4_h_chunk, d_n4_g_chunk, d_n4_z_buf, d_n4_g_buf, T, D, R);
+                kernel_mlora_chunk_apply_n4_f32<<<d_blocks, 256, 0, stream>>>(
+                    A_f32, B_f32, A_f16, B_f16, d_n4_h_chunk, d_n4_g_chunk, NULL,
+                    d_n4_z_buf, d_n4_g_buf, T, D, R, inv_T, lr_eff, 0.05f,
+                    n4_step_seed ^ (uint32_t)(l * 131 + site * 17));
+                mlora_tier1.mark_site_active(l, site);
+            }
+        }
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+
+        double delta_lp = 0.0;
+        double last_lp1 = last_lp0;
+        if (eval_after) {
+            int plen_last = pos_list[T - 1];
+            int target_last = toks[plen_last];
+            int ft = 0; float flp = 0.0f;
+            reset_states();
+            forward_prefill_range(toks, plen_last, 0, true, ft, flp, true);
+            kernel_mlora_target_logp<<<1, 256, 0, stream>>>(d_logits, Q4_VOCAB, target_last, mlora_tier1.d_logp_stats);
+            float st1[4] = {0, 0, 0, 0};
+            CUDA_CHECK(cudaMemcpyAsync(st1, mlora_tier1.d_logp_stats, 16u, cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            last_lp1 = (double)st1[0];
+            delta_lp = last_lp1 - last_lp0;
+        }
+        printf("{\"ok\":true,\"action\":\"TRAIN_N2_GRPO_BATCH\",\"n4_fp32_shadow\":true,"
+               "\"positions\":%d,\"layers_updated\":%d,\"mean_logp_before\":%.6f,"
+               "\"last_logp_before\":%.6f,\"last_logp_after\":%.6f,\"delta_logp\":%.6f,"
+               "\"adv_clipped\":%.4f,\"pcie_logits_bytes\":0,\"hot_disk_write_bytes_delta\":0}\n",
+               T, (int)mlora_tier1.hdr.num_layers - start_l,
+               sum_lp0 / (double)T, last_lp0, last_lp1, delta_lp, adv_c);
         fflush(stdout);
     }
 
@@ -9675,6 +9830,10 @@ int main(int argc, char** argv) {
         }
         if (strncmp(line, "MOUNT_N2_MLORA ", 15) == 0) {
             bool ok = eng->mlora_tier1.mount_from_file(line + 15, eng->stream);
+            if (ok && eng->d_n4_shadow_f32) {
+                eng->n4_shadow_synced = false;
+                eng->ensure_n4_shadow_synced(true);
+            }
             printf("{\"ok\":%s,\"action\":\"MOUNT_N2_MLORA\",\"hot_swap_ms\":%.4f,"
                    "\"params\":%u,\"payload_bytes\":%u,\"mac32_verified\":%s}\n",
                    ok ? "true" : "false", eng->mlora_tier1.last_hotswap_ms,
@@ -9718,6 +9877,28 @@ int main(int argc, char** argv) {
         }
         if (strcmp(line, "ROLLBACK_N2_MLORA") == 0) {
             eng->rollback_n2_mlora_n5();
+            continue;
+        }
+        if (strncmp(line, "TRAIN_N2_GRPO_BATCH ", 20) == 0) {
+            /* Format: lr|clip_eps|adv|prompt_len|eval_after|t0,t1,... */
+            char* p = line + 20;
+            char* p1 = strchr(p, '|');
+            char* p2 = p1 ? strchr(p1 + 1, '|') : NULL;
+            char* p3 = p2 ? strchr(p2 + 1, '|') : NULL;
+            char* p4 = p3 ? strchr(p3 + 1, '|') : NULL;
+            char* p5 = p4 ? strchr(p4 + 1, '|') : NULL;
+            if (!p1 || !p2 || !p3 || !p4 || !p5) {
+                printf("{\"ok\":false,\"error\":\"expected TRAIN_N2_GRPO_BATCH lr|clip_eps|adv|prompt_len|eval_after|t0,t1,...\"}\n");
+                fflush(stdout);
+                continue;
+            }
+            *p1 = '\0'; *p2 = '\0'; *p3 = '\0'; *p4 = '\0'; *p5 = '\0';
+            int* toks = NULL;
+            int n_toks = parse_csv_ints(p5 + 1, &toks);
+            eng->train_n2_grpo_batch(
+                (float)strtod(p, NULL), (float)strtod(p1 + 1, NULL), (float)strtod(p2 + 1, NULL),
+                atoi(p3 + 1), toks, n_toks, atoi(p4 + 1));
+            free(toks);
             continue;
         }
         if (strncmp(line, "TRAIN_N2_SEQ_GRPO ", 18) == 0) {

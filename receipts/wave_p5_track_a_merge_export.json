@@ -3,10 +3,10 @@
   "status": "PASS",
   "published": false,
   "peft_export": {
-    "peft_dir": "p5_peft_export",
+    "peft_dir": "p5_shadow_peft_export",
     "tensor_count": 160,
     "nonzero_b_sites": 32,
-    "imp3_mac32": "0x15a9b727"
+    "imp3_mac32": "0x9b1d8108"
   },
   "merge_exactness_self_test": {
     "status": "PASS",
