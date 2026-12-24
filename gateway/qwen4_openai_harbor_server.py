@@ -363,11 +363,12 @@ class Qwen4HarborEngine:
         spec_draft_k: int = 0,
         coalesce_ms: int = 15,
         kv_q8_multi: bool = False,
-        max_prefill: int = 16384,
-        max_seq: int = 20480,
+        max_prefill: int = 131072,
+        max_seq: int = 262144,
         vram_cache_mb: int = 1400,
         cpu_cold: bool = True,
         nvme_stream: bool = False,
+        think_cap: int = 0,
     ) -> None:
         self.model_id = model_id
         self.tokenizer = PureStdlibQwen4Tokenizer(model_dir)
@@ -382,6 +383,8 @@ class Qwen4HarborEngine:
         self.kv_q8_multi = bool(kv_q8_multi)
         self.max_prefill = int(max_prefill)
         self.max_seq = int(max_seq)
+        self.think_cap = max(0, int(think_cap))
+        self.active_context_window = max(262144, self.max_seq) if not self.kv_q8_multi else self.max_seq
         self.strict_openevals = False
         self._coal_lock = threading.Lock()
         self._coal_queue: list[dict[str, Any]] = []
@@ -448,6 +451,8 @@ class Qwen4HarborEngine:
             cmd.append("--cpu-cold")
         if nvme_stream:
             cmd.append("--nvme-stream")
+        if self.think_cap > 0:
+            cmd.extend(["--think-cap", str(self.think_cap)])
 
         self.proc = subprocess.Popen(
             cmd,
@@ -871,10 +876,10 @@ class Qwen4HarborEngine:
             preserve_thinking=preserve_thinking,
         )
         prompt_ids = self.tokenizer.encode_with_specials(prompt_str)
-        # Keep within active prefill allocation while reporting full 262,144 O(1) KV window
+        # Keep within active prefill ceiling (up to 262K under --kv-o1, or max_prefill under --kv-q8-multi)
         pf_limit = max(2048, self.max_prefill - 256)
         if len(prompt_ids) > pf_limit:
-            head_n = min(2048, pf_limit // 4)
+            head_n = min(4096, pf_limit // 4)
             prompt_ids = prompt_ids[:head_n] + prompt_ids[-(pf_limit - head_n) :]
 
         t0 = time.perf_counter()
@@ -923,8 +928,11 @@ class Qwen4HarborEngine:
             vram = read_gpu_vram_mib(self.proc.pid)
             return {
                 "model_id": self.model_id,
-                "context_window": 262144,
+                "context_window": self.active_context_window,
+                "max_prefill": self.max_prefill,
+                "kv_mode": "kv_q8_multi" if self.kv_q8_multi else "kv_o1",
                 "kv_cavity_mib": 56.88,
+                "think_cap": self.think_cap,
                 "mlora_mounted": self.mlora_mounted,
                 "requests_served": self.requests_served,
                 "total_prompt_tokens": self.total_prompt_tokens,
@@ -973,7 +981,8 @@ def make_handler(engine: Qwen4HarborEngine) -> type[BaseHTTPRequestHandler]:
                         "status": "ok",
                         "engine": "qwen4-35b-a3b-softspace-1t",
                         "model_id": engine.model_id,
-                        "context_window": 262144,
+                        "context_window": engine.active_context_window,
+                        "max_model_len": engine.active_context_window,
                         "kv_cavity_mib": 56.88,
                         "mlora_mounted": engine.mlora_mounted,
                     },
@@ -990,7 +999,9 @@ def make_handler(engine: Qwen4HarborEngine) -> type[BaseHTTPRequestHandler]:
                                 "object": "model",
                                 "created": int(time.time()),
                                 "owned_by": "libdense-softspace",
-                                "context_length": 262144,
+                                "context_length": engine.active_context_window,
+                                "context_window": engine.active_context_window,
+                                "max_model_len": engine.active_context_window,
                             }
                         ],
                     },
@@ -1139,8 +1150,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--spec-draft-k", type=int, default=0, help="Enable SC-051 lossless speculative cascade (0..4)")
     ap.add_argument("--kv-q8-multi", action="store_true", default=False, help="Enable KV_MODE_Q8 + RUN_MULTI_TASK Harbor coalescer")
     ap.add_argument("--coalesce-ms", type=int, default=15, help="Harbor micro-batch coalescer window in ms")
-    ap.add_argument("--max-prefill", type=int, default=16384, help="Max single-turn prefill tokens")
-    ap.add_argument("--max-seq", type=int, default=20480, help="Max sequence window per request")
+    ap.add_argument("--max-prefill", type=int, default=131072, help="Max single-turn prefill tokens (default 128K)")
+    ap.add_argument("--max-seq", type=int, default=262144, help="Max sequence window per request (default 256K under --kv-o1)")
+    ap.add_argument("--think-cap", type=int, default=0, help="Soft <think> token budget cap (0 = uncapped)")
     ap.add_argument("--cpu-cold", action="store_true", default=True, help="Enable AVX2 CPU cold expert offload")
     ap.add_argument("--no-cpu-cold", action="store_false", dest="cpu_cold")
     ap.add_argument("--nvme-stream", action="store_true", default=False, help="Enable io_uring NVMe streaming")
@@ -1177,12 +1189,14 @@ def main() -> int:
         max_seq=args.max_seq,
         cpu_cold=args.cpu_cold,
         nvme_stream=args.nvme_stream,
+        think_cap=args.think_cap,
     )
     engine.strict_openevals = strict_oe
     server = ThreadingHTTPServer((host, args.port), make_handler(engine))
     sys.stderr.write(
         f"[qwen4-harbor] READY http://{host}:{args.port}/v1 model={args.model_id} "
-        f"mlora_mounted={engine.mlora_mounted} context_window=262144\n"
+        f"mlora_mounted={engine.mlora_mounted} context_window={engine.active_context_window} "
+        f"max_prefill={engine.max_prefill} kv_mode={'kv_q8_multi' if engine.kv_q8_multi else 'kv_o1'}\n"
     )
     sys.stderr.flush()
     def _handle_sigterm(_signum: int, _frame: Any) -> None:

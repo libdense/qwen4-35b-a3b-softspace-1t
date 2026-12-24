@@ -1,0 +1,14 @@
+{
+  "wave": "Q4-long-context-262k-zero-truncation-cert",
+  "status": "PASS",
+  "advertised_context_window": 262144,
+  "kv_mode": "kv_o1",
+  "prompt_tokens_processed": 54056,
+  "zero_truncation_over_32k": true,
+  "needle_exact_match": true,
+  "answer_preview": "NEON-48291-QUARTZ",
+  "wall_s": 218.73,
+  "engine_vram_used_mib": 5822.0,
+  "gpu_vram_used_mib": 6919.0,
+  "cjk_leaks": 0
+}

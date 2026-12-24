@@ -28,13 +28,11 @@ MODEL_DIR="${SOFTSPACE_QWEN4_MODEL_DIR:-${MODEL_CACHE_ROOT}/Qwen__Qwen4-35B-A3B}
 PACK_FILE="${SOFTSPACE_QWEN4_PACK_FILE:-${MODEL_CACHE_ROOT}/qwen4_q8_softspace.bin}"
 MLORA_PATH="${SOFTSPACE_QWEN4_MLORA:-}"
 STRICT_OPENEVALS="${STRICT_OPENEVALS:-1}"
-KV_Q8_MULTI="${KV_Q8_MULTI:-1}"
 COALESCE_MS="${COALESCE_MS:-15}"
 PARALLEL="${SOFTSPACE_PARALLEL:-${N_CONCURRENT:-4}}"
-MAX_PREFILL="${SOFTSPACE_MAX_PREFILL:-16384}"
-MAX_SEQ="${SOFTSPACE_MAX_SEQ:-20480}"
 SPEC_DRAFT_K="${SPEC_DRAFT_K:-0}"
 NVME_STREAM="${NVME_STREAM:-0}"
+THINK_CAP="${SOFTSPACE_THINK_CAP:-0}"
 
 # Hands-free HF Jobs bootstrap: download base weights & optional 7.6 MiB N2 shadow cartridge if absent
 if [[ ! -f "${MODEL_DIR}/config.json" ]]; then
@@ -50,12 +48,19 @@ if [[ ! -f "${MODEL_DIR}/config.json" ]]; then
 fi
 
 if [[ -z "${MLORA_PATH}" ]]; then
-    if [[ -f "${SOFTSPACE_REPO}/cartridges/qwen4_openevals_6crystal_unified.mlora.hwm1" ]]; then
+    if [[ -f "${SOFTSPACE_REPO}/cartridges/qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1" ]]; then
+        MLORA_PATH="${SOFTSPACE_REPO}/cartridges/qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1"
+    elif [[ -f "${SOFTSPACE_REPO}/cartridges/qwen4_openevals_6crystal_unified.mlora.hwm1" ]]; then
         MLORA_PATH="${SOFTSPACE_REPO}/cartridges/qwen4_openevals_6crystal_unified.mlora.hwm1"
     elif [[ -n "${HF_SHADOW_REPO}" ]] && command -v hf >/dev/null 2>&1; then
         mkdir -p "${MODEL_CACHE_ROOT}/shadow"
-        hf download "${HF_SHADOW_REPO}" qwen4_openevals_6crystal_unified.mlora.hwm1 --local-dir "${MODEL_CACHE_ROOT}/shadow" >&2
-        MLORA_PATH="${MODEL_CACHE_ROOT}/shadow/qwen4_openevals_6crystal_unified.mlora.hwm1"
+        hf download "${HF_SHADOW_REPO}" qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1 --local-dir "${MODEL_CACHE_ROOT}/shadow" >&2 || \
+            hf download "${HF_SHADOW_REPO}" qwen4_openevals_6crystal_unified.mlora.hwm1 --local-dir "${MODEL_CACHE_ROOT}/shadow" >&2
+        if [[ -f "${MODEL_CACHE_ROOT}/shadow/qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1" ]]; then
+            MLORA_PATH="${MODEL_CACHE_ROOT}/shadow/qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1"
+        else
+            MLORA_PATH="${MODEL_CACHE_ROOT}/shadow/qwen4_openevals_6crystal_unified.mlora.hwm1"
+        fi
     fi
 fi
 
@@ -70,21 +75,37 @@ if [[ ! -f "${PACK_FILE}" ]]; then
     fi
 fi
 
-# Auto-scale VRAM cache & precision for 8 GB consumer GPUs vs 96-141 GB cloud GPUs (H200 / RTX PRO 6000)
+# Auto-scale VRAM cache, precision, AND zero-truncation context (64K-256K) by GPU VRAM
 GPU_TOTAL_MB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -dc '0-9' || echo 8192)"
 if [[ -z "${VRAM_CACHE_MB:-}" ]]; then
     if [[ "${GPU_TOTAL_MB}" -ge 40000 ]]; then
         VRAM_CACHE_MB=40000
         Q8_FULL="${Q8_FULL:-1}"
+        KV_Q8_MULTI="${KV_Q8_MULTI:-1}"
+        MAX_PREFILL="${SOFTSPACE_MAX_PREFILL:-262144}"
+        MAX_SEQ="${SOFTSPACE_MAX_SEQ:-262144}"
+        CPU_COLD="${SOFTSPACE_CPU_COLD:-0}"
     elif [[ "${GPU_TOTAL_MB}" -ge 20000 ]]; then
         VRAM_CACHE_MB=12000
-        Q8_FULL="${Q8_FULL:-1}"
-    else
-        VRAM_CACHE_MB=1050
         Q8_FULL="${Q8_FULL:-0}"
+        KV_Q8_MULTI="${KV_Q8_MULTI:-1}"
+        MAX_PREFILL="${SOFTSPACE_MAX_PREFILL:-65536}"
+        MAX_SEQ="${SOFTSPACE_MAX_SEQ:-65536}"
+        CPU_COLD="${SOFTSPACE_CPU_COLD:-1}"
+    else
+        VRAM_CACHE_MB=1800
+        Q8_FULL="${Q8_FULL:-0}"
+        KV_Q8_MULTI="${KV_Q8_MULTI:-0}"
+        MAX_PREFILL="${SOFTSPACE_MAX_PREFILL:-262144}"
+        MAX_SEQ="${SOFTSPACE_MAX_SEQ:-262144}"
+        CPU_COLD="${SOFTSPACE_CPU_COLD:-1}"
     fi
 else
     Q8_FULL="${Q8_FULL:-0}"
+    KV_Q8_MULTI="${KV_Q8_MULTI:-0}"
+    MAX_PREFILL="${SOFTSPACE_MAX_PREFILL:-262144}"
+    MAX_SEQ="${SOFTSPACE_MAX_SEQ:-262144}"
+    CPU_COLD="${SOFTSPACE_CPU_COLD:-1}"
 fi
 
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader || true
@@ -105,8 +126,15 @@ ARGS=(
     --branches "${PARALLEL}"
     --max-prefill "${MAX_PREFILL}"
     --max-seq "${MAX_SEQ}"
-    --no-cpu-cold
 )
+if [[ "${CPU_COLD}" == "1" ]]; then
+    ARGS+=(--cpu-cold)
+else
+    ARGS+=(--no-cpu-cold)
+fi
+if [[ "${THINK_CAP}" != "0" ]]; then
+    ARGS+=(--think-cap "${THINK_CAP}")
+fi
 if [[ "${STRICT_OPENEVALS}" == "1" ]]; then
     ARGS+=(--strict-openevals)
 fi
