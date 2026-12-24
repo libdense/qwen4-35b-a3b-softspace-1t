@@ -1,0 +1,52 @@
+{
+  "wave": "B6-TrackA-FullShard-BF16-Merge",
+  "status": "PASS",
+  "published": false,
+  "peft_export": {
+    "peft_dir": "peft_adapter",
+    "version": 2,
+    "tensor_count": 320,
+    "nonzero_b_sites": 160,
+    "imp3_mac32": "0x6fd6b074"
+  },
+  "merge_exactness_self_test": {
+    "status": "PASS",
+    "version": 2,
+    "sites_checked": 8,
+    "merged_tensors": 8,
+    "max_abs_forward_err": 3.427267074584961e-06,
+    "bf16_rne_max_rel_err": 0.000489,
+    "threshold": 0.0001
+  },
+  "full_shard_merge": {
+    "shards_processed": 33,
+    "touched_shards": 7,
+    "untouched_shards": 26,
+    "merged_tensors": 160,
+    "max_delta_l2": 0.698968,
+    "max_bf16_unit_norm_fwd_err": 0.0002911612391471863,
+    "nan_count": 0,
+    "inf_count": 0,
+    "copied_non_weight_assets": [
+      ".gitattributes",
+      "LICENSE",
+      "README-tokenizer.md",
+      "config.json",
+      "configuration.json",
+      "encoding_qwen4.py",
+      "generation_config.json",
+      "model.safetensors.index.json",
+      "preprocessor_config.json",
+      "processing_qwen4.py",
+      "processor_config.json",
+      "qwen4_detector.py",
+      "tiktoken.model",
+      "tokenization_qwen4.py",
+      "tokenizer-compat/",
+      "tokenizer_config.json",
+      "video_preprocessor_config.json"
+    ],
+    "wall_s": 1512.22,
+    "source_mlora_sha256": "b52f96bacff859764a22ab513ef20ffb208ca27fe8b8ea5e6c018a911931d7e3"
+  }
+}

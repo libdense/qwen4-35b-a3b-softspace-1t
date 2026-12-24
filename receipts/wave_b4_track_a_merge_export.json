@@ -1,0 +1,24 @@
+{
+  "wave": "B3-TrackA-Merge",
+  "status": "PASS",
+  "published": false,
+  "peft_export": {
+    "peft_dir": "b4_exact40l_peft_export",
+    "version": 2,
+    "tensor_count": 320,
+    "nonzero_b_sites": 160,
+    "imp3_mac32": "0x15409653"
+  },
+  "merge_exactness_self_test": {
+    "status": "PASS",
+    "version": 2,
+    "sites_checked": 8,
+    "merged_tensors": 8,
+    "max_abs_forward_err": 3.635883331298828e-06,
+    "threshold": 0.0001
+  },
+  "full_shard_merge": {
+    "skipped": true,
+    "reason": "local dry-run staging only"
+  }
+}

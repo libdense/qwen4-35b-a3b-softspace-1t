@@ -1,0 +1,140 @@
+{
+  "wave": "P5-openevals-presubmission-cert",
+  "status": "PASS",
+  "strict_openevals": true,
+  "published": false,
+  "track_a_merge_export": {
+    "wave": "B3-TrackA-Merge",
+    "status": "PASS",
+    "published": false,
+    "peft_export": {
+      "peft_dir": "b5_overnight_champion_peft_export",
+      "version": 2,
+      "tensor_count": 320,
+      "nonzero_b_sites": 160,
+      "imp3_mac32": "0x6fd6b074"
+    },
+    "merge_exactness_self_test": {
+      "status": "PASS",
+      "version": 2,
+      "sites_checked": 8,
+      "merged_tensors": 8,
+      "max_abs_forward_err": 2.9802322387695312e-06,
+      "threshold": 0.0001
+    },
+    "full_shard_merge": {
+      "skipped": true,
+      "reason": "local dry-run staging only"
+    }
+  },
+  "upstream_probe_chat": {
+    "apply_template_ok": true,
+    "turns_count": 4,
+    "all_turns_parse": true,
+    "zero_think_tag_in_content": true,
+    "turns": [
+      {
+        "label": "turn1#1",
+        "seconds": 7.3,
+        "finish": "stop",
+        "completion_tokens": 194,
+        "reasoning_chars": 37,
+        "content_chars": 567,
+        "parses": true,
+        "think_tag_in_content": false
+      },
+      {
+        "label": "turn1#2",
+        "seconds": 5.8,
+        "finish": "stop",
+        "completion_tokens": 194,
+        "reasoning_chars": 37,
+        "content_chars": 568,
+        "parses": true,
+        "think_tag_in_content": false
+      },
+      {
+        "label": "turn1#3",
+        "seconds": 5.8,
+        "finish": "stop",
+        "completion_tokens": 194,
+        "reasoning_chars": 37,
+        "content_chars": 567,
+        "parses": true,
+        "think_tag_in_content": false
+      },
+      {
+        "label": "turn2",
+        "seconds": 4.6,
+        "finish": "stop",
+        "completion_tokens": 111,
+        "reasoning_chars": 86,
+        "content_chars": 273,
+        "parses": true,
+        "think_tag_in_content": false
+      }
+    ],
+    "wall_s": 23.54
+  },
+  "n_concurrent_4_burst": {
+    "passed": true,
+    "wall_s": 1.53,
+    "items": [
+      {
+        "ok": true,
+        "cjk": 0,
+        "think_leak": false,
+        "preview": "391"
+      },
+      {
+        "ok": true,
+        "cjk": 0,
+        "think_leak": false,
+        "preview": "Paris"
+      },
+      {
+        "ok": true,
+        "cjk": 0,
+        "think_leak": false,
+        "preview": "1024"
+      },
+      {
+        "ok": true,
+        "cjk": 0,
+        "think_leak": false,
+        "preview": "```bash\nls -la\n```"
+      }
+    ]
+  },
+  "pi_1_10_0_sse_wire_smoke": {
+    "passed": true,
+    "turn1": {
+      "sse_done": true,
+      "chunk_count": 4,
+      "usage_seen": true,
+      "content": "",
+      "reasoning_chars": 12,
+      "tool_calls_count": 1,
+      "think_tag_in_content": false
+    },
+    "turn2": {
+      "sse_done": true,
+      "chunk_count": 3,
+      "usage_seen": true,
+      "content": "pi_smoke_ok",
+      "reasoning_chars": 0,
+      "tool_calls_count": 0,
+      "think_tag_in_content": false
+    }
+  },
+  "peak_gpu_vram_mib": 6536.0,
+  "vram_under_6800_mib": true,
+  "host_swap_kb": 0,
+  "server_metrics_summary": {
+    "mlora_mounted": true,
+    "requests_served": 10,
+    "total_cjk_leaks": 0,
+    "coalesced_waves": 1
+  },
+  "wall_s": 48.27
+}

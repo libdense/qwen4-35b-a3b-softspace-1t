@@ -48,15 +48,23 @@ if [[ ! -f "${MODEL_DIR}/config.json" ]]; then
 fi
 
 if [[ -z "${MLORA_PATH}" ]]; then
-    if [[ -f "${SOFTSPACE_REPO}/cartridges/qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1" ]]; then
+    if [[ -f "${SOFTSPACE_REPO}/cartridges/qwen4_exact40l_r3_075x.mlora.hwm1" ]]; then
+        MLORA_PATH="${SOFTSPACE_REPO}/cartridges/qwen4_exact40l_r3_075x.mlora.hwm1"
+    elif [[ -f "${SOFTSPACE_REPO}/cartridges/qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1" ]]; then
         MLORA_PATH="${SOFTSPACE_REPO}/cartridges/qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1"
     elif [[ -f "${SOFTSPACE_REPO}/cartridges/qwen4_openevals_6crystal_unified.mlora.hwm1" ]]; then
         MLORA_PATH="${SOFTSPACE_REPO}/cartridges/qwen4_openevals_6crystal_unified.mlora.hwm1"
     elif [[ -n "${HF_SHADOW_REPO}" ]] && command -v hf >/dev/null 2>&1; then
         mkdir -p "${MODEL_CACHE_ROOT}/shadow"
-        hf download "${HF_SHADOW_REPO}" qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1 --local-dir "${MODEL_CACHE_ROOT}/shadow" >&2 || \
+        hf download "${HF_SHADOW_REPO}" softspace/qwen4_exact40l_r3_075x.mlora.hwm1 --local-dir "${MODEL_CACHE_ROOT}/shadow" >&2 || \
+            hf download "${HF_SHADOW_REPO}" qwen4_exact40l_r3_075x.mlora.hwm1 --local-dir "${MODEL_CACHE_ROOT}/shadow" >&2 || \
+            hf download "${HF_SHADOW_REPO}" qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1 --local-dir "${MODEL_CACHE_ROOT}/shadow" >&2 || \
             hf download "${HF_SHADOW_REPO}" qwen4_openevals_6crystal_unified.mlora.hwm1 --local-dir "${MODEL_CACHE_ROOT}/shadow" >&2
-        if [[ -f "${MODEL_CACHE_ROOT}/shadow/qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1" ]]; then
+        if [[ -f "${MODEL_CACHE_ROOT}/shadow/softspace/qwen4_exact40l_r3_075x.mlora.hwm1" ]]; then
+            MLORA_PATH="${MODEL_CACHE_ROOT}/shadow/softspace/qwen4_exact40l_r3_075x.mlora.hwm1"
+        elif [[ -f "${MODEL_CACHE_ROOT}/shadow/qwen4_exact40l_r3_075x.mlora.hwm1" ]]; then
+            MLORA_PATH="${MODEL_CACHE_ROOT}/shadow/qwen4_exact40l_r3_075x.mlora.hwm1"
+        elif [[ -f "${MODEL_CACHE_ROOT}/shadow/qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1" ]]; then
             MLORA_PATH="${MODEL_CACHE_ROOT}/shadow/qwen4_openevals_onpolicy_rlvr_v2.mlora.hwm1"
         else
             MLORA_PATH="${MODEL_CACHE_ROOT}/shadow/qwen4_openevals_6crystal_unified.mlora.hwm1"

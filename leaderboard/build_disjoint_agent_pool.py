@@ -3113,8 +3113,11 @@ def apply_gold(task: dict[str, Any], workdir: Path) -> None:
 
 
 def run_verify(task: dict[str, Any], workdir: Path) -> tuple[bool, str]:
-    r = subprocess.run(["bash", "-c", task["verify_cmd"]], cwd=workdir, capture_output=True, text=True, timeout=25)
-    return r.returncode == 0, (r.stdout + r.stderr).strip()[:300]
+    try:
+        r = subprocess.run(["bash", "-c", task["verify_cmd"]], cwd=workdir, capture_output=True, text=True, timeout=25)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()[:300]
+    except subprocess.TimeoutExpired:
+        return False, "ERROR: verify_cmd timed out (25s)"
 
 
 def main() -> int:

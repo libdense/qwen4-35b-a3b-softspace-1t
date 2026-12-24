@@ -57,12 +57,13 @@ class ThinkingQ2Session:
         max_prefill: int = 6144,
         max_seq: int = 8192,
     ) -> None:
+        pack_flag = "--q4-pack-file" if "q4" in pack_file.name.lower() else "--pack-file"
         cmd = [
             str(binary),
             "--serve",
             "--model-dir",
             str(model_dir),
-            "--pack-file",
+            pack_flag,
             str(pack_file),
             "--branches",
             "4",
