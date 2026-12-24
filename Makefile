@@ -41,7 +41,7 @@ bin/test_pulsar_ipr_bridge: engines/pulsar_pod/test_pulsar_ipr_bridge.c engines/
 
 bin/qwen4_swarm_cuda: engines/qwen4_1t/qwen4_swarm_cuda.cu engines/qwen4_1t/kv_cavity_o1.cuh engines/qwen4_1t/hwm1_n2_mlora.cuh engines/qwen4_1t/qwen4_hwm1_state_table.h engines/qwen4_1t/qwen4_q2lm_kernels.cuh engines/qwen4_1t/qwen4_wmma_prefill.cuh engines/qwen4_1t/qwen4_entropy_tree.cuh bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o
 	@mkdir -p bin
-	$(NVCC) $(NVCC_CCBIN) -std=c++17 -O3 -arch=$(CUDA_ARCH) --fmad=false -Iengines/qwen4_1t $< bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o -lcublas -Xlinker -lpthread -lm -o $@
+	$(NVCC) $(NVCC_CCBIN) -std=c++17 -O3 -gencode arch=compute_86,code=sm_86 -gencode arch=compute_86,code=compute_86 --fmad=false -Iengines/qwen4_1t $< bin/qwen4_cpu_avx2_local.o bin/qwen4_iouring_merlin.o -lcublas -Xlinker -lpthread -lm -o $@
 
 bin/test_hwm1_n2_mlora: engines/qwen4_1t/test_hwm1_n2_mlora.cu engines/qwen4_1t/hwm1_n2_mlora.cuh
 	@mkdir -p bin
@@ -49,11 +49,11 @@ bin/test_hwm1_n2_mlora: engines/qwen4_1t/test_hwm1_n2_mlora.cu engines/qwen4_1t/
 
 bin/qwen4_jolt_sc100m_sm75_sm86: engines/qwen4_1t/qwen4_jolt_sc100m_sm75_sm86.cu engines/qwen4_1t/qwen4_jolt_sc100m_core.h
 	@mkdir -p bin
-	$(NVCC) $(NVCC_CCBIN) -O3 -gencode arch=compute_75,code=sm_75 -gencode arch=compute_86,code=sm_86 --fmad=false -Iengines/qwen4_1t $< -o $@
+	$(NVCC) $(NVCC_CCBIN) -O3 -gencode arch=compute_75,code=sm_75 -gencode arch=compute_86,code=sm_86 -gencode arch=compute_86,code=compute_86 --fmad=false -Iengines/qwen4_1t $< -o $@
 
 bin/sc_boundary_fuzzer_sm75_sm86: engines/qwen4_1t/sc_boundary_fuzzer_sm75_sm86.cu
 	@mkdir -p bin
-	$(NVCC) $(NVCC_CCBIN) -O3 -gencode arch=compute_75,code=sm_75 -gencode arch=compute_86,code=sm_86 --fmad=false $< -o $@
+	$(NVCC) $(NVCC_CCBIN) -O3 -gencode arch=compute_75,code=sm_75 -gencode arch=compute_86,code=sm_86 -gencode arch=compute_86,code=compute_86 --fmad=false $< -o $@
 
 lean:
 	$(LEAN) -DwarningAsError=true lean/Qwen4JoltFusionProofs.lean

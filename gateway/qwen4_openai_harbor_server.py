@@ -295,7 +295,10 @@ def _coerce_param_value(raw: str) -> Any:
 
 def parse_qwen4_assistant_output(raw_text: str) -> dict[str, Any]:
     """Split <think>...</think> reasoning, <tool_call> JSON/XML (including unclosed parallel tags), and content."""
-    return strip_internal_call_fields(extract_tool_calls_strict(raw_text, allowed_tools=None))
+    res = strip_internal_call_fields(extract_tool_calls_strict(raw_text, allowed_tools=None))
+    if isinstance(res.get("content"), str) and ("<think>" in res["content"] or "</think>" in res["content"]):
+        res["content"] = res["content"].replace("<think>", "").replace("</think>", "").strip()
+    return res
 
 
 def read_gpu_vram_mib(pid: int | None = None) -> dict[str, float]:
@@ -377,6 +380,9 @@ class Qwen4HarborEngine:
         self.spec_draft_k = max(0, int(spec_draft_k))
         self.coalesce_ms = max(0, int(coalesce_ms))
         self.kv_q8_multi = bool(kv_q8_multi)
+        self.max_prefill = int(max_prefill)
+        self.max_seq = int(max_seq)
+        self.strict_openevals = False
         self._coal_lock = threading.Lock()
         self._coal_queue: list[dict[str, Any]] = []
         self._coal_draining = False
@@ -555,7 +561,7 @@ class Qwen4HarborEngine:
         messages = payload.get("messages", [])
         tools = payload.get("tools")
         max_tokens = int(payload.get("max_completion_tokens") or payload.get("max_tokens") or 512)
-        max_tokens = max(1, min(max_tokens, 4096))
+        max_tokens = max(1, min(max_tokens, 32768))
         temp = float(payload.get("temperature", 1.0))
         if temp < 0.0:
             temp = 0.0
@@ -565,7 +571,7 @@ class Qwen4HarborEngine:
         enable_thinking = bool(ctk.get("enable_thinking", reasoning_effort != "none"))
         preserve_thinking = bool(payload.get("preserve_thinking", ctk.get("preserve_thinking", True)))
 
-        use_ipr = self.pulsar_ipr and bool(tools) and self.branches >= 2
+        use_ipr = (not self.strict_openevals) and self.pulsar_ipr and bool(tools) and self.branches >= 2
         if use_ipr:
             aug_msgs, ledger = build_augmented_messages(messages, tools=tools)
             task_key = str(messages[1].get("content", ""))[:160] if len(messages) > 1 else "default"
@@ -866,8 +872,10 @@ class Qwen4HarborEngine:
         )
         prompt_ids = self.tokenizer.encode_with_specials(prompt_str)
         # Keep within active prefill allocation while reporting full 262,144 O(1) KV window
-        if len(prompt_ids) > 15360:
-            prompt_ids = prompt_ids[:2048] + prompt_ids[-13312:]
+        pf_limit = max(2048, self.max_prefill - 256)
+        if len(prompt_ids) > pf_limit:
+            head_n = min(2048, pf_limit // 4)
+            prompt_ids = prompt_ids[:head_n] + prompt_ids[-(pf_limit - head_n) :]
 
         t0 = time.perf_counter()
         csv = ",".join(str(t) for t in prompt_ids)
@@ -995,6 +1003,24 @@ def make_handler(engine: Qwen4HarborEngine) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
+            if path == "/apply-template":
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                try:
+                    req = json.loads(raw.decode("utf-8"))
+                except Exception as exc:
+                    self._write_json(400, {"error": {"message": f"invalid json: {exc}"}})
+                    return
+                msgs = req.get("messages", [])
+                tools = req.get("tools")
+                ctk = req.get("chat_template_kwargs") or {}
+                en_think = bool(ctk.get("enable_thinking", True))
+                pres_think = bool(req.get("preserve_thinking", ctk.get("preserve_thinking", True)))
+                rendered = format_qwen4_chat_prompt(
+                    msgs, tools, enable_thinking=en_think, preserve_thinking=pres_think
+                )
+                self._write_json(200, {"prompt": rendered})
+                return
             if path != "/v1/chat/completions":
                 self._write_json(404, {"error": {"message": f"unknown path: {path}"}})
                 return
@@ -1118,6 +1144,12 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--cpu-cold", action="store_true", default=True, help="Enable AVX2 CPU cold expert offload")
     ap.add_argument("--no-cpu-cold", action="store_false", dest="cpu_cold")
     ap.add_argument("--nvme-stream", action="store_true", default=False, help="Enable io_uring NVMe streaming")
+    ap.add_argument(
+        "--strict-openevals",
+        action="store_true",
+        default=False,
+        help="Strict OpenEvals mode: 0 prompt mutation, 0 shadow sandbox, 0 hidden retries, 1 pass/turn",
+    )
     return ap.parse_args()
 
 
@@ -1125,15 +1157,16 @@ def main() -> int:
     args = parse_args()
     host = "0.0.0.0" if os.environ.get("SERVE_EXPOSED") == "1" else args.host
     mlora_p = Path(args.mlora) if args.mlora else None
+    strict_oe = bool(args.strict_openevals)
     engine = Qwen4HarborEngine(
         binary=Path(args.binary),
         model_dir=Path(args.model_dir),
         pack_file=Path(args.pack_file),
         model_id=args.model_id,
         mlora_path=mlora_p,
-        branches=args.branches,
-        pulsar_ipr=args.pulsar_ipr,
-        entropy_tree=args.entropy_tree,
+        branches=1 if (strict_oe and not args.kv_q8_multi) else args.branches,
+        pulsar_ipr=False if strict_oe else args.pulsar_ipr,
+        entropy_tree=False if strict_oe else args.entropy_tree,
         entropy_thresh=args.entropy_thresh,
         q8_full=args.q8_full,
         spec_draft_k=args.spec_draft_k,
@@ -1145,6 +1178,7 @@ def main() -> int:
         cpu_cold=args.cpu_cold,
         nvme_stream=args.nvme_stream,
     )
+    engine.strict_openevals = strict_oe
     server = ThreadingHTTPServer((host, args.port), make_handler(engine))
     sys.stderr.write(
         f"[qwen4-harbor] READY http://{host}:{args.port}/v1 model={args.model_id} "

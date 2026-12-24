@@ -1,0 +1,62 @@
+{
+  "wave": "P1-upstream-probe-chat-qwen4",
+  "status": "PASS",
+  "strict_openevals": true,
+  "upstream_script": "NielsRogge/harbor-hf-jobs/scripts/probe_chat.py",
+  "peak_gpu_vram_mib": 6510,
+  "vram_under_6800_mib": true,
+  "wall_s": 132.5,
+  "apply_template_ok": true,
+  "turns_count": 4,
+  "all_turns_parse": true,
+  "zero_think_tag_in_content": true,
+  "turns": [
+    {
+      "label": "turn1#1",
+      "seconds": 43.7,
+      "finish": "stop",
+      "completion_tokens": 207,
+      "reasoning_chars": 172,
+      "content_chars": 514,
+      "parses": true,
+      "think_tag_in_content": false
+    },
+    {
+      "label": "turn1#2",
+      "seconds": 28.0,
+      "finish": "stop",
+      "completion_tokens": 214,
+      "reasoning_chars": 172,
+      "content_chars": 540,
+      "parses": true,
+      "think_tag_in_content": false
+    },
+    {
+      "label": "turn1#3",
+      "seconds": 28.6,
+      "finish": "stop",
+      "completion_tokens": 214,
+      "reasoning_chars": 172,
+      "content_chars": 540,
+      "parses": true,
+      "think_tag_in_content": false
+    },
+    {
+      "label": "turn2",
+      "seconds": 32.0,
+      "finish": "stop",
+      "completion_tokens": 109,
+      "reasoning_chars": 154,
+      "content_chars": 291,
+      "parses": true,
+      "think_tag_in_content": false
+    }
+  ],
+  "server_metrics_summary": {
+    "model_id": "qwen4-35b-a3b-softspace-1t",
+    "context_window": 262144,
+    "requests_served": 4,
+    "mean_decode_tok_s": 7.34,
+    "total_cjk_leaks": 0
+  }
+}
